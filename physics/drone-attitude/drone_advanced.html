@@ -1,0 +1,2301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>无人机避障与极限挽救实验室（双关卡版）</title>
+  <style>
+    :root {
+      --bg-app: #f1f5f9;
+      --bg-bar: #ffffff;
+      --bg-canvas: #f8fafc;
+      --border: #e2e8f0;
+      --text-main: #0f172a;
+      --text-sub: #64748b;
+      --blue: #2563eb;
+      --blue-bg: #eff6ff;
+      --emerald: #10b981;
+      --emerald-bg: #ecfdf5;
+      --amber: #f59e0b;
+      --amber-bg: #fffbeb;
+      --red: #ef4444;
+      --red-bg: #fef2f2;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg-app);
+      color: var(--text-main);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 全屏 100vh 驾驶舱布局 */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    /* 1. 顶部工具栏 */
+    .top-bar {
+      flex: 0 0 auto;
+      min-height: 56px;
+      background: var(--bg-bar);
+      border-bottom: 1.5px solid var(--border);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      z-index: 20;
+    }
+
+    .level-switcher {
+      display: inline-flex;
+      background: #f1f5f9;
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 3px;
+      gap: 4px;
+    }
+
+    .level-tab {
+      border: none;
+      background: transparent;
+      color: #475569;
+      padding: 7px 13px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .level-tab:hover {
+      color: #0f172a;
+    }
+
+    .level-tab.active-l1 {
+      background: #ffffff;
+      color: #2563eb;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.14);
+    }
+
+    .level-tab.active-l2 {
+      background: #0f172a;
+      color: #38bdf8;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+    }
+
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .pill-btn {
+      border: 1.5px solid var(--border);
+      background: #ffffff;
+      color: #334155;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .pill-btn:hover {
+      background: #f8fafc;
+    }
+
+    .pill-btn:active {
+      transform: scale(0.95);
+    }
+
+    .pill-btn.avoid-on {
+      background: var(--emerald-bg);
+      border-color: var(--emerald);
+      color: #047857;
+    }
+
+    .pill-btn.avoid-off {
+      background: var(--amber-bg);
+      border-color: #fcd34d;
+      color: #b45309;
+    }
+
+    .pill-btn.speed-fast {
+      background: var(--blue-bg);
+      border-color: #93c5fd;
+      color: #1d4ed8;
+    }
+
+    .pill-btn.speed-slow {
+      background: #fef3c7;
+      border-color: var(--amber);
+      color: #92400e;
+    }
+
+    /* 2. 中间全宽实验画布区 */
+    .stage-area {
+      flex: 1 1 auto;
+      position: relative;
+      width: 100%;
+      min-height: 0;
+      background: var(--bg-canvas);
+      overflow: hidden;
+    }
+
+    #simCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #simCanvas.grabbing {
+      cursor: grabbing;
+    }
+
+    /* 左上角悬浮状态胶囊 */
+    .hud-top-left {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      pointer-events: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 9px;
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1.5px solid rgba(226, 232, 240, 0.95);
+      border-radius: 16px;
+      padding: 8px 14px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+      z-index: 10;
+      max-width: calc(100% - 285px);
+    }
+
+    .level-pill {
+      font-size: 11px;
+      font-weight: 900;
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: #ffffff;
+      background: #2563eb;
+      white-space: nowrap;
+    }
+
+    .level-pill.l2 {
+      background: #0f172a;
+      color: #38bdf8;
+    }
+
+    .hud-status {
+      font-size: 13px;
+      font-weight: 900;
+      color: #0f172a;
+      white-space: nowrap;
+    }
+
+    .hud-divider {
+      width: 1.5px;
+      height: 14px;
+      background: #cbd5e1;
+    }
+
+    .hud-metric {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #334155;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .hud-metric.warn {
+      color: #ea580c;
+    }
+
+    .hud-metric.danger {
+      color: #dc2626;
+      font-weight: 900;
+    }
+
+    /* 右上角悬浮卡片：左右桨叶图标 + 实时油门条 */
+    .hud-top-right {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      pointer-events: none;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1.5px solid rgba(226, 232, 240, 0.95);
+      border-radius: 16px;
+      padding: 10px 14px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 252px;
+      z-index: 10;
+    }
+
+    .motor-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11.5px;
+      font-weight: 900;
+      color: #475569;
+    }
+
+    .motor-scale {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #64748b;
+    }
+
+    .motor-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      color: #1e293b;
+    }
+
+    .prop-icon-wrap {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .prop-icon-wrap.overload {
+      background: #fef2f2;
+      border-color: #ef4444;
+    }
+
+    .prop-svg {
+      width: 16px;
+      height: 16px;
+      fill: #334155;
+    }
+
+    .prop-icon-wrap.overload .prop-svg {
+      fill: #dc2626;
+    }
+
+    .motor-label {
+      width: 28px;
+      flex-shrink: 0;
+      font-size: 11.5px;
+    }
+
+    .motor-track {
+      flex: 1;
+      height: 11px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .motor-track.scale-120::after {
+      content: "";
+      position: absolute;
+      left: 83.33%;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: rgba(15, 23, 42, 0.35);
+      z-index: 2;
+    }
+
+    .motor-fill {
+      height: 100%;
+      width: 50%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8, #2563eb);
+      transition: width 0.04s linear;
+    }
+
+    .motor-fill.boost {
+      background: linear-gradient(90deg, #fbbf24, #f97316);
+    }
+
+    .motor-fill.overload {
+      background: linear-gradient(90deg, #f97316, #dc2626);
+      animation: overloadPulse 0.35s infinite alternate;
+    }
+
+    .motor-fill.stop {
+      background: #94a3b8;
+    }
+
+    @keyframes overloadPulse {
+      from { filter: brightness(1); }
+      to { filter: brightness(1.25); }
+    }
+
+    .motor-val {
+      width: 40px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      font-weight: 900;
+      color: #0f172a;
+    }
+
+    .motor-val.overload {
+      color: #dc2626;
+    }
+
+    /* 左下角悬浮矢量图例 */
+    .hud-bottom-left {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      pointer-events: none;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1.5px solid rgba(226, 232, 240, 0.95);
+      border-radius: 999px;
+      padding: 6px 14px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 11.5px;
+      font-weight: 800;
+      z-index: 10;
+    }
+
+    .leg-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .leg-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    /* 炸机报告居中弹窗 */
+    .crash-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.36);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 25;
+    }
+
+    .crash-overlay.show {
+      display: flex;
+    }
+
+    .crash-card {
+      background: #ffffff;
+      border: 2.5px solid var(--red);
+      border-radius: 22px;
+      padding: 20px 24px;
+      max-width: 410px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 18px 42px rgba(239, 68, 68, 0.25);
+      animation: popIn 0.22s ease-out;
+    }
+
+    @keyframes popIn {
+      from { transform: scale(0.92) translateY(8px); opacity: 0; }
+      to { transform: scale(1) translateY(0); opacity: 1; }
+    }
+
+    .crash-title {
+      font-size: 20px;
+      font-weight: 900;
+      color: #dc2626;
+      margin-bottom: 6px;
+    }
+
+    .crash-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 900;
+      color: #ffffff;
+      background: #dc2626;
+      padding: 3px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .crash-desc {
+      font-size: 13.5px;
+      line-height: 1.55;
+      font-weight: 700;
+      color: #1e293b;
+      background: var(--red-bg);
+      border: 1px solid #fecaca;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+    }
+
+    .crash-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .stat-box {
+      background: #f8fafc;
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 8px;
+    }
+
+    .stat-k {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-sub);
+    }
+
+    .stat-v {
+      font-size: 16px;
+      font-weight: 900;
+      color: var(--text-main);
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .btn-restart {
+      width: 100%;
+      border: none;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 900;
+      padding: 12px 18px;
+      border-radius: 14px;
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(16, 185, 129, 0.32);
+      transition: transform 0.12s ease;
+    }
+
+    .btn-restart:active {
+      transform: scale(0.96);
+    }
+
+    /* 3. 底部道具控制坞 */
+    .bottom-dock {
+      flex: 0 0 auto;
+      min-height: 64px;
+      background: var(--bg-bar);
+      border-top: 1.5px solid var(--border);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      z-index: 20;
+    }
+
+    .dock-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .ball-seg {
+      display: inline-flex;
+      background: #f1f5f9;
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 3px;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .ball-tab {
+      border: none;
+      background: transparent;
+      color: #475569;
+      padding: 6px 11px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .ball-tab:hover {
+      color: #0f172a;
+    }
+
+    .ball-tab.active {
+      background: #ffffff;
+      color: var(--blue);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+
+    .ball-tab.hidden {
+      display: none;
+    }
+
+    .dock-hint {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-sub);
+    }
+
+    /* 双机原理对比弹窗 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: #ffffff;
+      border-radius: 22px;
+      max-width: 600px;
+      width: 100%;
+      max-height: 86vh;
+      overflow-y: auto;
+      padding: 22px 24px;
+      box-shadow: 0 20px 48px rgba(15, 23, 42, 0.22);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .modal-title {
+      font-size: 18px;
+      font-weight: 900;
+      color: var(--text-main);
+    }
+
+    .modal-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: none;
+      background: #f1f5f9;
+      color: #475569;
+      font-size: 16px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    .compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+
+    .compare-table th, .compare-table td {
+      border: 1.5px solid var(--border);
+      padding: 10px;
+      text-align: left;
+      vertical-align: top;
+      line-height: 1.5;
+    }
+
+    .compare-table th {
+      background: #f8fafc;
+      font-weight: 900;
+      color: #0f172a;
+    }
+
+    .compare-note {
+      background: var(--blue-bg);
+      border: 1.5px solid #bfdbfe;
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #1e40af;
+      font-weight: 700;
+    }
+
+    @media (max-width: 860px) {
+      .dock-hint {
+        display: none;
+      }
+      .top-bar, .bottom-dock {
+        padding: 6px 10px;
+      }
+      .level-tab, .pill-btn, .ball-tab {
+        padding: 5px 9px;
+        font-size: 11.5px;
+      }
+      .hud-top-right {
+        width: 204px;
+        padding: 8px 10px;
+      }
+      .hud-top-left {
+        max-width: calc(100% - 224px);
+        padding: 6px 10px;
+        gap: 6px;
+      }
+      .hud-bottom-left {
+        gap: 8px;
+        padding: 5px 10px;
+        font-size: 10.5px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. 顶部工具栏 -->
+    <header class="top-bar">
+      <div class="level-switcher" role="tablist">
+        <button id="tabL1" class="level-tab active-l1" data-level="1">第 1 关：Neo 2（60° 安全保护）</button>
+        <button id="tabL2" class="level-tab" data-level="2">第 2 关：御 4 Pro（激光雷达 · 极限挽救）</button>
+      </div>
+
+      <div class="top-controls">
+        <button id="avoidBtn" class="pill-btn avoid-on">🛡️ 避障：开启 (ON)</button>
+        <button id="speedBtn" class="pill-btn speed-fast">⚡ 真实极速 (1.0x)</button>
+        <button id="resetBtn" class="pill-btn">🔄 回到原点</button>
+        <button id="helpBtn" class="pill-btn">📖 双机原理对比</button>
+      </div>
+    </header>
+
+    <!-- 2. 中间全宽实验画布 -->
+    <main class="stage-area" id="stageArea">
+      <canvas id="simCanvas"></canvas>
+
+      <!-- 左上角悬浮状态胶囊 -->
+      <div class="hud-top-left">
+        <span class="level-pill" id="hudLevelBadge">第 1 关 · Neo 2</span>
+        <span class="hud-status" id="hudStatus">🟢 悬停稳定</span>
+        <span class="hud-divider"></span>
+        <span class="hud-metric" id="hudTilt">倾角 0.0°</span>
+        <span class="hud-divider"></span>
+        <span class="hud-metric" id="hudImpact">冲击 0.0G</span>
+        <span class="hud-divider" id="healthDiv" style="display:none;"></span>
+        <span class="hud-metric" id="hudHealth" style="display:none;">结构 100%</span>
+      </div>
+
+      <!-- 右上角悬浮卡片：左右桨叶图标 + 实时油门条 -->
+      <div class="hud-top-right">
+        <div class="motor-head">
+          <span>⚙️ 左右桨叶实时油门</span>
+          <span class="motor-scale" id="motorScaleLabel">0% ~ 100%</span>
+        </div>
+
+        <div class="motor-row">
+          <div class="prop-icon-wrap" id="iconWrapL">
+            <svg class="prop-svg" id="propSvgL" viewBox="0 0 24 24">
+              <path d="M12 10.2c1 0 1.8.8 1.8 1.8s-.8 1.8-1.8 1.8-1.8-.8-1.8-1.8.8-1.8 1.8-1.8zm-1.2-1.8C9.8 5.2 10.6 2 12 2s2.2 3.2 1.2 6.4h-2.4zm2.4 7.2c1 3.2.2 6.4-1.2 6.4s-2.2-3.2-1.2-6.4h2.4zM8.4 13.2C5.2 14.2 2 13.4 2 12s3.2-2.2 6.4-1.2v2.4zm7.2-2.4c3.2-1 6.4-.2 6.4 1.2s-3.2 2.2-6.4 1.2v-2.4z"/>
+            </svg>
+          </div>
+          <span class="motor-label">左桨</span>
+          <div class="motor-track" id="trackL"><div class="motor-fill" id="barL"></div></div>
+          <span class="motor-val" id="valL">50%</span>
+        </div>
+
+        <div class="motor-row">
+          <div class="prop-icon-wrap" id="iconWrapR">
+            <svg class="prop-svg" id="propSvgR" viewBox="0 0 24 24">
+              <path d="M12 10.2c1 0 1.8.8 1.8 1.8s-.8 1.8-1.8 1.8-1.8-.8-1.8-1.8.8-1.8 1.8-1.8zm-1.2-1.8C9.8 5.2 10.6 2 12 2s2.2 3.2 1.2 6.4h-2.4zm2.4 7.2c1 3.2.2 6.4-1.2 6.4s-2.2-3.2-1.2-6.4h2.4zM8.4 13.2C5.2 14.2 2 13.4 2 12s3.2-2.2 6.4-1.2v2.4zm7.2-2.4c3.2-1 6.4-.2 6.4 1.2s-3.2 2.2-6.4 1.2v-2.4z"/>
+            </svg>
+          </div>
+          <span class="motor-label">右桨</span>
+          <div class="motor-track" id="trackR"><div class="motor-fill" id="barR"></div></div>
+          <span class="motor-val" id="valR">50%</span>
+        </div>
+      </div>
+
+      <!-- 左下角悬浮受力矢量图例 -->
+      <div class="hud-bottom-left">
+        <span class="leg-item" style="color:#ef4444;"><span class="leg-dot" style="background:#ef4444;"></span>重力</span>
+        <span class="leg-item" style="color:#2563eb;"><span class="leg-dot" style="background:#2563eb;"></span>总推力</span>
+        <span class="leg-item" style="color:#10b981;"><span class="leg-dot" style="background:#10b981;"></span>垂直分力</span>
+        <span class="leg-item" style="color:#f97316;"><span class="leg-dot" style="background:#f97316;"></span>水平分力</span>
+      </div>
+
+      <!-- 炸机报告居中弹窗 -->
+      <div class="crash-overlay" id="crashOverlay">
+        <div class="crash-card">
+          <div class="crash-title" id="crashTitle">💥 触发停桨保护</div>
+          <div class="crash-badge" id="crashBadge">安全停桨保护</div>
+          <div class="crash-desc" id="crashDesc">倾角超过 60° 极限，失去升力坠落！</div>
+          <div class="crash-stats">
+            <div class="stat-box">
+              <div class="stat-k">峰值倾角</div>
+              <div class="stat-v" id="statTilt">64.2°</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-k">最大冲击力</div>
+              <div class="stat-v" id="statImpact">8.5 G</div>
+            </div>
+          </div>
+          <button class="btn-restart" id="overlayResetBtn">🔄 重新开始（回到原点）</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- 3. 底部道具控制坞 -->
+    <footer class="bottom-dock">
+      <div class="dock-left">
+        <div class="ball-seg" id="ballSeg">
+          <button class="ball-tab" data-ball="tennis">🎾 网球 (轻)</button>
+          <button class="ball-tab active" data-ball="basketball">🏀 篮球 (中)</button>
+          <button class="ball-tab" data-ball="bowling">🎳 保龄球 (重)</button>
+          <button class="ball-tab hidden" id="ironBallTab" data-ball="iron">⚫ 实心铁球 (极重·破坏测试)</button>
+        </div>
+        <span class="dock-hint">按住画布中的球拖向无人机（可轻推或猛甩），测试避障、自稳与炸机反应</span>
+      </div>
+
+      <button id="swapBallBtn" class="pill-btn">🎯 换个位置放球</button>
+    </footer>
+  </div>
+
+  <!-- 双机原理对比弹窗 -->
+  <div class="modal-backdrop" id="helpModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">📖 双机原理对比：Neo 2 vs 御 4 Pro</div>
+        <button class="modal-close" id="closeHelpBtn">✕</button>
+      </div>
+
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th style="width:22%;">对比项目</th>
+            <th style="width:39%;">第 1 关：Neo 2</th>
+            <th style="width:39%;">第 2 关：御 4 Pro</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>避障传感器</b></td>
+            <td>全向视觉感知圈，近距离检测到障碍后主动倾斜绕开。</td>
+            <td>全向视觉感知圈 + <b>前向激光雷达 (LiDAR)</b>，机头前方发射激光点云，更远距离提前锁定并从容避障。</td>
+          </tr>
+          <tr>
+            <td><b>倾角超 60° 反应</b></td>
+            <td>超过 60° 极限直接触发<b>安全停桨保护</b>，防止失控伤人。</td>
+            <td><b>绝不停桨！</b>瞬间启动 <b>120% 强力挽救</b>，高扭矩差速强行将机身掰平拉回悬停原点。</td>
+          </tr>
+          <tr>
+            <td><b>停桨/炸机条件</b></td>
+            <td>① 倾角 &gt; 60°<br>② 强撞击过载<br>③ 高速撞墙/触地</td>
+            <td>仅在 <b>① 结构损坏（高能重击断桨）</b> 或 <b>② 彻底无法挽救（倒扣砸地/死卡墙角）</b> 时才切断动力。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="compare-note">
+        💡 小实验建议：先开启避障，把球慢慢拖近观察避障动作；再点击顶部切换到“慢动作 (0.25x)”或关闭避障，快速甩出篮球/保龄球/实心铁球，对比两款飞控在 60° 以上的截然不同表现！
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ============================================================
+    // ★ 画布右下角矢量水印文字（上传 GitHub 前可直接修改这里）
+    // ============================================================
+    const WATERMARK_TEXT = '© 2026 OrbitSeed · 无人机物理实验室';
+
+    document.addEventListener('DOMContentLoaded', function () {
+      'use strict';
+
+      // DOM 引用
+      const stageArea = document.getElementById('stageArea');
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d');
+
+      const tabL1 = document.getElementById('tabL1');
+      const tabL2 = document.getElementById('tabL2');
+      const avoidBtn = document.getElementById('avoidBtn');
+      const speedBtn = document.getElementById('speedBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const helpBtn = document.getElementById('helpBtn');
+      const helpModal = document.getElementById('helpModal');
+      const closeHelpBtn = document.getElementById('closeHelpBtn');
+      const swapBallBtn = document.getElementById('swapBallBtn');
+
+      const hudLevelBadge = document.getElementById('hudLevelBadge');
+      const hudStatus = document.getElementById('hudStatus');
+      const hudTilt = document.getElementById('hudTilt');
+      const hudImpact = document.getElementById('hudImpact');
+      const healthDiv = document.getElementById('healthDiv');
+      const hudHealth = document.getElementById('hudHealth');
+
+      const motorScaleLabel = document.getElementById('motorScaleLabel');
+      const trackL = document.getElementById('trackL');
+      const trackR = document.getElementById('trackR');
+      const iconWrapL = document.getElementById('iconWrapL');
+      const iconWrapR = document.getElementById('iconWrapR');
+      const propSvgL = document.getElementById('propSvgL');
+      const propSvgR = document.getElementById('propSvgR');
+      const barL = document.getElementById('barL');
+      const barR = document.getElementById('barR');
+      const valL = document.getElementById('valL');
+      const valR = document.getElementById('valR');
+
+      const crashOverlay = document.getElementById('crashOverlay');
+      const crashTitle = document.getElementById('crashTitle');
+      const crashBadge = document.getElementById('crashBadge');
+      const crashDesc = document.getElementById('crashDesc');
+      const statTilt = document.getElementById('statTilt');
+      const statImpact = document.getElementById('statImpact');
+      const overlayResetBtn = document.getElementById('overlayResetBtn');
+
+      const ballTabs = document.querySelectorAll('.ball-tab');
+      const ironBallTab = document.getElementById('ironBallTab');
+
+      // 4 种球体道具物理参数
+      const BALLS = {
+        tennis:     { name: '网球',     radius: 17, mass: 0.55, color: '#bef264', stroke: '#65a30d', stripe: '#ffffff' },
+        basketball: { name: '篮球',     radius: 25, mass: 1.75, color: '#f97316', stroke: '#9a3412', stripe: '#431407' },
+        bowling:    { name: '保龄球',   radius: 29, mass: 3.65, color: '#334155', stroke: '#0f172a', stripe: '#94a3b8' },
+        iron:       { name: '实心铁球', radius: 28, mass: 6.40, color: '#475569', stroke: '#0f172a', stripe: '#cbd5e1' }
+      };
+
+      // 物理与传感器常量
+      const GRAVITY = 680;
+      const NEO_OMNI_RADIUS = 155;
+      const MAVIC_OMNI_RADIUS = 135;
+      const LIDAR_RANGE = 250;
+      const LIDAR_HALF_ANGLE = (32 * Math.PI) / 180;
+
+      // 画布尺寸与坐标
+      let W = 900;
+      let H = 520;
+      let anchorX = 380;
+      let anchorY = 230;
+      let floorY = 486;
+
+      // 全局模拟状态
+      const sim = {
+        level: 1, // 1 = Neo 2, 2 = 御 4 Pro
+        avoidanceOn: true,
+        timeScale: 1.0,
+        ballType: 'basketball',
+        ballSide: 'right', // 'right' 或 'left'
+        time: 0,
+        propPhase: 0,
+        hasGrabbed: false,
+        // 避障感知状态
+        omniLocked: false,
+        lidarLocked: false,
+        obstacleDistPx: 999,
+        lidarHits: [],
+        // 碰撞与特效状态
+        hitCooldown: 0,
+        recentHitTimer: 0,
+        jamTimer: 0,
+        shakeTimer: 0,
+        shakePower: 0,
+        peakTiltDeg: 0,
+        maxImpactG: 0,
+        crashTitle: '',
+        crashBadge: '',
+        crashReason: '',
+        crashModalTimer: 0,
+        shockwaves: [],
+        sparks: [],
+        smokes: [],
+        debris: [],
+        trail: [],
+        airParticles: []
+      };
+
+      // 无人机刚体状态
+      const drone = {
+        x: 380,
+        y: 230,
+        vx: 0,
+        vy: 0,
+        theta: 0,
+        omega: 0,
+        mass: 1.5,
+        halfW: 52,
+        halfH: 15,
+        thrustL: 0.5,
+        thrustR: 0.5,
+        totalThrustForce: 1.5 * GRAVITY,
+        health: 100,
+        extremeRecovery: false,
+        brokenSide: 0,
+        crashed: false
+      };
+
+      // 彩球状态
+      const ball = {
+        x: 700,
+        y: 236,
+        vx: 0,
+        vy: 0,
+        dragging: false,
+        pointerId: null,
+        samples: []
+      };
+
+      // 初始化下洗气流粒子
+      for (let i = 0; i < 28; i++) {
+        sim.airParticles.push({
+          side: i % 2 === 0 ? -1 : 1,
+          p: Math.random(),
+          spread: (Math.random() - 0.5) * 18
+        });
+      }
+
+      // 跨浏览器圆角矩形绘制（兼容所有旧版 Safari/iPadOS）
+      function drawRoundRect(x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      // 获取球的停放位置
+      function getBallStagePos() {
+        const cfg = BALLS[sim.ballType];
+        const padX = sim.ballSide === 'right'
+          ? Math.min(W - cfg.radius - 28, Math.max(anchorX + 250, W * 0.80))
+          : Math.max(cfg.radius + 28, Math.min(anchorX - 220, W * 0.16));
+        return { x: padX, y: anchorY + 8 };
+      }
+
+      // ============================================================
+      // 响应式画布尺寸管理
+      // ============================================================
+      function updateCanvasSize() {
+        const rect = stageArea.getBoundingClientRect();
+        if (rect.width < 10 || rect.height < 10) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = rect.width;
+        H = rect.height;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        anchorX = W * 0.43;
+        anchorY = H * 0.46;
+        floorY = H - 30;
+
+        if (!sim.hasGrabbed && !drone.crashed) {
+          drone.x = anchorX;
+          drone.y = anchorY;
+          const pos = getBallStagePos();
+          ball.x = pos.x;
+          ball.y = pos.y;
+        }
+      }
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(updateCanvasSize);
+        ro.observe(stageArea);
+      }
+      window.addEventListener('resize', updateCanvasSize);
+
+      // ============================================================
+      // 关卡切换与重置
+      // ============================================================
+      function switchLevel(lvl) {
+        sim.level = lvl;
+
+        // 更新顶部关卡标签样式
+        tabL1.className = 'level-tab' + (lvl === 1 ? ' active-l1' : '');
+        tabL2.className = 'level-tab' + (lvl === 2 ? ' active-l2' : '');
+
+        // 更新左上角和右上角 HUD 模式
+        if (lvl === 1) {
+          hudLevelBadge.textContent = '第 1 关 · Neo 2';
+          hudLevelBadge.className = 'level-pill';
+          healthDiv.style.display = 'none';
+          hudHealth.style.display = 'none';
+          motorScaleLabel.textContent = '0% ~ 100%';
+          trackL.classList.remove('scale-120');
+          trackR.classList.remove('scale-120');
+          ironBallTab.classList.add('hidden');
+          if (sim.ballType === 'iron') {
+            sim.ballType = 'basketball';
+            ballTabs.forEach(t => t.classList.toggle('active', t.getAttribute('data-ball') === 'basketball'));
+          }
+        } else {
+          hudLevelBadge.textContent = '第 2 关 · 御 4 Pro';
+          hudLevelBadge.className = 'level-pill l2';
+          healthDiv.style.display = 'inline-block';
+          hudHealth.style.display = 'inline-block';
+          motorScaleLabel.textContent = '0% ~ 120% (强救)';
+          trackL.classList.add('scale-120');
+          trackR.classList.add('scale-120');
+          ironBallTab.classList.remove('hidden');
+        }
+
+        resetSimulation();
+      }
+
+      function resetSimulation() {
+        drone.mass = sim.level === 1 ? 1.5 : 2.2;
+        drone.halfW = sim.level === 1 ? 52 : 58;
+        drone.halfH = sim.level === 1 ? 15 : 17;
+
+        drone.x = anchorX;
+        drone.y = anchorY;
+        drone.vx = 0;
+        drone.vy = 0;
+        drone.theta = 0;
+        drone.omega = 0;
+        drone.thrustL = 0.5;
+        drone.thrustR = 0.5;
+        drone.totalThrustForce = drone.mass * GRAVITY;
+        drone.health = 100;
+        drone.extremeRecovery = false;
+        drone.brokenSide = 0;
+        drone.crashed = false;
+
+        sim.omniLocked = false;
+        sim.lidarLocked = false;
+        sim.obstacleDistPx = 999;
+        sim.lidarHits = [];
+        sim.hitCooldown = 0;
+        sim.recentHitTimer = 0;
+        sim.jamTimer = 0;
+        sim.shakeTimer = 0;
+        sim.peakTiltDeg = 0;
+        sim.maxImpactG = 0;
+        sim.crashModalTimer = 0;
+        sim.shockwaves = [];
+        sim.sparks = [];
+        sim.smokes = [];
+        sim.debris = [];
+        sim.trail = [];
+        crashOverlay.classList.remove('show');
+
+        resetBallOnly();
+      }
+
+      function resetBallOnly() {
+        ball.dragging = false;
+        ball.pointerId = null;
+        ball.samples = [];
+        const pos = getBallStagePos();
+        ball.x = pos.x;
+        ball.y = pos.y;
+        ball.vx = 0;
+        ball.vy = 0;
+        sim.trail = [];
+      }
+
+      function spawnCrashEffects(cx, cy, breakProp) {
+        sim.shakeTimer = 0.38;
+        sim.shakePower = breakProp ? 13 : 10;
+
+        for (let i = 0; i < (breakProp ? 28 : 18); i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 85 + Math.random() * 270;
+          sim.sparks.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 65,
+            life: 0.45 + Math.random() * 0.38,
+            maxLife: 0.83,
+            color: Math.random() > 0.38 ? '#f97316' : '#facc15'
+          });
+        }
+
+        for (let i = 0; i < 11; i++) {
+          sim.smokes.push({
+            x: cx + (Math.random() - 0.5) * 26,
+            y: cy + (Math.random() - 0.5) * 16,
+            vx: (Math.random() - 0.5) * 32,
+            vy: -28 - Math.random() * 42,
+            r: 8 + Math.random() * 10,
+            alpha: 0.7
+          });
+        }
+
+        if (breakProp) {
+          drone.brokenSide = Math.random() > 0.5 ? 1 : -1;
+          for (let i = 0; i < 3; i++) {
+            sim.debris.push({
+              x: cx + drone.brokenSide * 30,
+              y: cy,
+              vx: drone.brokenSide * (140 + Math.random() * 150),
+              vy: -160 - Math.random() * 130,
+              rot: Math.random() * Math.PI,
+              vrot: (Math.random() - 0.5) * 24,
+              len: 16 + Math.random() * 10
+            });
+          }
+        }
+      }
+
+      function triggerCrash(title, badge, reason, cx, cy, breakProp) {
+        if (drone.crashed) return;
+        drone.crashed = true;
+        drone.extremeRecovery = false;
+        drone.thrustL = 0;
+        drone.thrustR = 0;
+        drone.totalThrustForce = 0;
+        sim.crashTitle = title;
+        sim.crashBadge = badge;
+        sim.crashReason = reason;
+        sim.crashModalTimer = 0.82;
+        spawnCrashEffects(cx !== undefined ? cx : drone.x, cy !== undefined ? cy : drone.y, breakProp);
+      }
+
+      // ============================================================
+      // Pointer Events 统一触控与鼠标拖拽
+      // ============================================================
+      function getCanvasPoint(e) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
+      function getReleaseVelocity() {
+        const now = performance.now();
+        const recent = ball.samples.filter(s => now - s.t <= 80);
+        if (recent.length < 2) return { vx: 0, vy: 0 };
+        const first = recent[0];
+        const last = recent[recent.length - 1];
+        const dt = Math.max(0.012, (last.t - first.t) / 1000);
+        return {
+          vx: Math.max(-1350, Math.min(1350, (last.x - first.x) / dt)),
+          vy: Math.max(-1350, Math.min(1350, (last.y - first.y) / dt))
+        };
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const pt = getCanvasPoint(e);
+        const cfg = BALLS[sim.ballType];
+        if (Math.hypot(pt.x - ball.x, pt.y - ball.y) <= cfg.radius + 32) {
+          sim.hasGrabbed = true;
+          ball.dragging = true;
+          ball.pointerId = e.pointerId;
+          ball.vx = 0;
+          ball.vy = 0;
+          ball.samples = [{ x: pt.x, y: pt.y, t: performance.now() }];
+          canvas.classList.add('grabbing');
+          try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!ball.dragging || e.pointerId !== ball.pointerId) return;
+        const pt = getCanvasPoint(e);
+        const cfg = BALLS[sim.ballType];
+        ball.x = Math.max(cfg.radius, Math.min(W - cfg.radius, pt.x));
+        ball.y = Math.max(cfg.radius, Math.min(floorY - cfg.radius, pt.y));
+        const now = performance.now();
+        ball.samples.push({ x: ball.x, y: ball.y, t: now });
+        if (ball.samples.length > 8) ball.samples.shift();
+      });
+
+      function finishDrag(e) {
+        if (!ball.dragging || e.pointerId !== ball.pointerId) return;
+        const vel = getReleaseVelocity();
+        ball.vx = vel.vx * 0.88;
+        ball.vy = vel.vy * 0.88;
+        ball.dragging = false;
+        ball.pointerId = null;
+        ball.samples = [];
+        canvas.classList.remove('grabbing');
+      }
+
+      canvas.addEventListener('pointerup', finishDrag);
+      canvas.addEventListener('pointercancel', finishDrag);
+
+      // 射线与圆相交（御 4 Pro 前向激光雷达点云）
+      function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r, maxDist) {
+        const fx = ox - cx;
+        const fy = oy - cy;
+        const b = 2 * (fx * dx + fy * dy);
+        const c = fx * fx + fy * fy - r * r;
+        let disc = b * b - 4 * c;
+        if (disc < 0) return null;
+        disc = Math.sqrt(disc);
+        const t1 = (-b - disc) * 0.5;
+        if (t1 >= 0 && t1 <= maxDist) {
+          return { dist: t1, x: ox + dx * t1, y: oy + dy * t1 };
+        }
+        return null;
+      }
+
+      // ============================================================
+      // 核心物理步进（双关卡共用引擎 + 差异化飞控与炸机逻辑）
+      // ============================================================
+      function stepPhysics(dt) {
+        const cfg = BALLS[sim.ballType];
+        if (sim.hitCooldown > 0) sim.hitCooldown -= dt;
+        if (sim.recentHitTimer > 0) sim.recentHitTimer -= dt;
+        if (sim.shakeTimer > 0) sim.shakeTimer -= dt;
+
+        // 1. 球体运动与速度残影
+        if (!ball.dragging) {
+          if (sim.hasGrabbed) {
+            ball.vy += GRAVITY * 0.55 * dt;
+            ball.x += ball.vx * dt;
+            ball.y += ball.vy * dt;
+            ball.vx *= Math.pow(0.992, dt * 60);
+            ball.vy *= Math.pow(0.992, dt * 60);
+
+            if (ball.x < cfg.radius) { ball.x = cfg.radius; ball.vx = Math.abs(ball.vx) * 0.55; }
+            else if (ball.x > W - cfg.radius) { ball.x = W - cfg.radius; ball.vx = -Math.abs(ball.vx) * 0.55; }
+            if (ball.y < cfg.radius) { ball.y = cfg.radius; ball.vy = Math.abs(ball.vy) * 0.5; }
+            if (ball.y > floorY - cfg.radius) {
+              ball.y = floorY - cfg.radius;
+              ball.vy = -Math.abs(ball.vy) * 0.4;
+              ball.vx *= 0.88;
+              if (Math.abs(ball.vy) < 16) ball.vy = 0;
+            }
+          } else {
+            const pos = getBallStagePos();
+            ball.x = pos.x;
+            ball.y = pos.y + Math.sin(sim.time * 3.2) * 5;
+          }
+        }
+
+        const ballSpeed = ball.dragging ? Math.hypot(getReleaseVelocity().vx, getReleaseVelocity().vy) : Math.hypot(ball.vx, ball.vy);
+        if (ballSpeed > 280) {
+          sim.trail.push({ x: ball.x, y: ball.y, alpha: 0.42 });
+          if (sim.trail.length > 10) sim.trail.shift();
+        }
+        sim.trail.forEach(tr => { tr.alpha -= 1.8 * dt; });
+        sim.trail = sim.trail.filter(tr => tr.alpha > 0);
+
+        // 2. 彩球与无人机碰撞检测
+        if (sim.hitCooldown <= 0) {
+          const dx = ball.x - drone.x;
+          const dy = ball.y - drone.y;
+          const cosT = Math.cos(-drone.theta);
+          const sinT = Math.sin(-drone.theta);
+          const localX = dx * cosT - dy * sinT;
+          const localY = dx * sinT + dy * cosT;
+
+          const closestX = Math.max(-drone.halfW, Math.min(drone.halfW, localX));
+          const closestY = Math.max(-drone.halfH, Math.min(drone.halfH, localY));
+          const distSq = (localX - closestX) ** 2 + (localY - closestY) ** 2;
+
+          if (distSq < cfg.radius * cfg.radius) {
+            const dragVel = ball.dragging ? getReleaseVelocity() : { vx: ball.vx, vy: ball.vy };
+            const relVx = dragVel.vx - drone.vx;
+            const relVy = dragVel.vy - drone.vy;
+            const speed = Math.hypot(relVx, relVy);
+
+            const dist = Math.max(1, Math.hypot(dx, dy));
+            const nx = -dx / dist;
+            const ny = -dy / dist;
+            const massRatio = cfg.mass / (drone.mass + cfg.mass * 0.45);
+            const effSpeed = Math.max(130, speed);
+
+            const impactG = (effSpeed * massRatio) / 54;
+            if (impactG > sim.maxImpactG) sim.maxImpactG = impactG;
+
+            const pushVx = (relVx * 0.78 + nx * effSpeed * 0.46) * massRatio * 1.1;
+            const pushVy = (relVy * 0.70 + ny * effSpeed * 0.35) * massRatio * 0.95;
+            drone.vx += pushVx;
+            drone.vy += pushVy;
+
+            const torqueArm = (dx * pushVy - dy * pushVx) * 0.00038;
+            const sideBias = (localX < 0 ? 1 : -1) * (localY < 0 ? 1.2 : -0.7) * massRatio * (effSpeed / 290) * (sim.level === 2 ? 3.8 : 3.0);
+            drone.omega += Math.max(-15, Math.min(15, torqueArm + sideBias));
+
+            if (!ball.dragging) {
+              ball.vx = -dragVel.vx * 0.4 - nx * 80;
+              ball.vy = -dragVel.vy * 0.35 - 60;
+            }
+
+            const contactX = drone.x + (closestX * Math.cos(drone.theta) - closestY * Math.sin(drone.theta));
+            const contactY = drone.y + (closestX * Math.sin(drone.theta) + closestY * Math.cos(drone.theta));
+            sim.shockwaves.push({ x: contactX, y: contactY, r: 8, alpha: 1 });
+
+            sim.hitCooldown = 0.22;
+            sim.recentHitTimer = 0.28;
+
+            // 关卡差异化撞击损伤判定
+            if (!drone.crashed) {
+              if (sim.level === 1 && impactG >= 9.0) {
+                triggerCrash(
+                  '💥 Neo 2 强撞击过载炸机',
+                  '强撞击过载',
+                  `遭受${cfg.name}猛烈撞击（${impactG.toFixed(1)}G），触发桨叶堵转安全停桨保护！`,
+                  contactX,
+                  contactY,
+                  false
+                );
+              } else if (sim.level === 2 && impactG > 8.5) {
+                const dmg = (impactG - 8.2) * (sim.ballType === 'iron' ? 21 : 12);
+                drone.health = Math.max(0, drone.health - dmg);
+                if (drone.health <= 0) {
+                  triggerCrash(
+                    '💥 御 4 Pro 结构损坏坠机',
+                    '检测到结构损坏',
+                    `遭受${cfg.name}高能重击（${impactG.toFixed(1)}G），机臂与桨叶结构断裂，飞控立即切断动力停桨！`,
+                    contactX,
+                    contactY,
+                    true
+                  );
+                }
+              }
+            }
+          }
+        }
+
+        // 3. 无人机动力学与避障/飞控
+        while (drone.theta > Math.PI) drone.theta -= Math.PI * 2;
+        while (drone.theta < -Math.PI) drone.theta += Math.PI * 2;
+
+        const tiltDeg = Math.abs((drone.theta * 180) / Math.PI);
+        if (tiltDeg > sim.peakTiltDeg) sim.peakTiltDeg = tiltDeg;
+
+        if (!drone.crashed) {
+          // Level 1: 超过 60° 立即触发安全停桨保护
+          if (sim.level === 1 && tiltDeg > 60) {
+            triggerCrash(
+              '💥 Neo 2 安全停桨保护',
+              '倾角超 60° 极限',
+              `机身倾斜达到 ${tiltDeg.toFixed(1)}°（超过 60° 失速极限），垂直升力不足以对抗重力，触发安全停桨！`,
+              drone.x,
+              drone.y,
+              false
+            );
+          } else {
+            // 避障计算
+            sim.omniLocked = false;
+            sim.lidarLocked = false;
+            sim.lidarHits = [];
+            let avoidAx = 0;
+            let avoidAy = 0;
+
+            const dBallX = drone.x - ball.x;
+            const dBallY = drone.y - ball.y;
+            const centerDist = Math.hypot(dBallX, dBallY);
+            const edgeDist = Math.max(0, centerDist - cfg.radius - 28);
+            sim.obstacleDistPx = edgeDist;
+
+            if (sim.avoidanceOn) {
+              if (sim.level === 2) {
+                // 御 4 Pro 前向激光雷达 (11 条射线)
+                const lidarOx = drone.x + Math.cos(drone.theta) * 24 + Math.sin(drone.theta) * 11;
+                const lidarOy = drone.y + Math.sin(drone.theta) * 24 - Math.cos(drone.theta) * 11;
+                let minLidarDist = 999;
+                for (let i = 0; i < 11; i++) {
+                  const frac = i / 10 - 0.5;
+                  const rayAng = drone.theta + frac * LIDAR_HALF_ANGLE * 2;
+                  const hit = rayCircleIntersect(
+                    lidarOx, lidarOy,
+                    Math.cos(rayAng), Math.sin(rayAng),
+                    ball.x, ball.y, cfg.radius, LIDAR_RANGE
+                  );
+                  if (hit) {
+                    sim.lidarHits.push(hit);
+                    if (hit.dist < minLidarDist) minLidarDist = hit.dist;
+                  }
+                }
+                if (sim.lidarHits.length > 0) {
+                  sim.lidarLocked = true;
+                  sim.obstacleDistPx = minLidarDist;
+                  const urgency = Math.pow(1 - minLidarDist / LIDAR_RANGE, 1.25);
+                  let nx = centerDist > 1 ? dBallX / centerDist : -1;
+                  let ny = centerDist > 1 ? dBallY / centerDist : -0.45;
+                  if (Math.abs(ny) < 0.3) ny -= 0.5;
+                  if (drone.x < 130) nx += 0.9;
+                  if (drone.y < 95) ny += 0.9;
+                  if (drone.y > floorY - 95) ny -= 1.0;
+                  const nLen = Math.hypot(nx, ny) || 1;
+                  avoidAx = (nx / nLen) * urgency * 1750;
+                  avoidAy = (ny / nLen) * urgency * 1350;
+                }
+              }
+
+              const omniR = sim.level === 1 ? NEO_OMNI_RADIUS : MAVIC_OMNI_RADIUS;
+              if (!sim.lidarLocked && edgeDist < omniR) {
+                sim.omniLocked = true;
+                const urgency = Math.pow(1 - edgeDist / omniR, 1.3);
+                let nx = centerDist > 1 ? dBallX / centerDist : -1;
+                let ny = centerDist > 1 ? dBallY / centerDist : -0.4;
+                if (Math.abs(ny) < 0.25) ny -= 0.45;
+                if (drone.x < 120) nx += 0.9;
+                if (drone.x > W - 120) nx -= 0.9;
+                if (drone.y < 90) ny += 0.9;
+                if (drone.y > floorY - 90) ny -= 1.0;
+                const nLen = Math.hypot(nx, ny) || 1;
+                avoidAx = (nx / nLen) * urgency * 1600;
+                avoidAy = (ny / nLen) * urgency * 1250;
+              }
+            }
+
+            // PID 飞控与 Level 2 >60° 120% 强力挽救
+            drone.extremeRecovery = (sim.level === 2 && tiltDeg > 60);
+            const avoiding = sim.omniLocked || sim.lidarLocked;
+            const errX = anchorX - drone.x;
+            const errY = anchorY - drone.y;
+            const anchorWeight = avoiding ? 0.24 : 1.0;
+
+            let desiredTheta = 0;
+            let angularAcc = 0;
+            let baseThrottle = 0.5;
+            let maxThrustCap = sim.level === 1 ? 1.0 : 1.12;
+
+            if (drone.extremeRecovery) {
+              desiredTheta = 0;
+              angularAcc = (desiredTheta - drone.theta) * 145.0 - drone.omega * 18.0;
+              baseThrottle = 0.96;
+              maxThrustCap = 1.20;
+            } else {
+              const desiredAx = (errX * 15.0 * anchorWeight) - drone.vx * 6.8 + avoidAx;
+              const maxCtrlTilt = ((avoiding ? 44 : 38) * Math.PI) / 180;
+              desiredTheta = Math.max(-maxCtrlTilt, Math.min(maxCtrlTilt, desiredAx / GRAVITY));
+
+              const desiredAy = (errY * 22.0 * anchorWeight) - drone.vy * 8.6 + avoidAy;
+              const cosTilt = Math.max(0.48, Math.cos(drone.theta));
+              const reqThrust = (drone.mass * (GRAVITY - desiredAy)) / cosTilt;
+              const normalMaxThrust = drone.mass * GRAVITY * 2.2;
+              baseThrottle = Math.max(0.06, Math.min(maxThrustCap, reqThrust / normalMaxThrust));
+
+              angularAcc = (desiredTheta - drone.theta) * 100.0 - drone.omega * 16.5;
+            }
+
+            const diffThrottle = Math.max(-0.65, Math.min(0.65, angularAcc * 0.017));
+            drone.thrustL = Math.max(0.05, Math.min(maxThrustCap, baseThrottle + diffThrottle));
+            drone.thrustR = Math.max(0.05, Math.min(maxThrustCap, baseThrottle - diffThrottle));
+
+            const normalMaxThrust = drone.mass * GRAVITY * 2.2;
+            const realTotalThrust = ((drone.thrustL + drone.thrustR) * 0.5) * normalMaxThrust;
+            drone.totalThrustForce = realTotalThrust;
+
+            const fx = Math.sin(drone.theta) * realTotalThrust - drone.vx * 0.4;
+            const fy = drone.mass * GRAVITY - Math.cos(drone.theta) * realTotalThrust - drone.vy * 0.4;
+
+            drone.vx += (fx / drone.mass) * dt;
+            drone.vy += (fy / drone.mass) * dt;
+            drone.omega += angularAcc * dt;
+            drone.omega *= Math.pow(0.84, dt * 60);
+
+            drone.x += drone.vx * dt;
+            drone.y += drone.vy * dt;
+            drone.theta += drone.omega * dt;
+
+            // Level 2 专属：彻底无法挽救判定（倒扣砸地 / 死卡边界 > 0.7s）
+            if (sim.level === 2) {
+              const nearGround = drone.y > floorY - 30;
+              const nearWall = drone.x < 68 || drone.x > W - 68;
+              if (tiltDeg > 130 && nearGround) {
+                triggerCrash(
+                  '💥 御 4 Pro 紧急停桨保护',
+                  '姿态彻底无法挽救',
+                  `机身大角度倒扣（${tiltDeg.toFixed(1)}°）贴地来不及改出，触发彻底无法挽救停桨！`,
+                  drone.x,
+                  floorY - 12,
+                  false
+                );
+              } else if ((nearGround || nearWall) && tiltDeg > 75) {
+                sim.jamTimer += dt;
+                if (sim.jamTimer >= 0.7) {
+                  triggerCrash(
+                    '💥 御 4 Pro 紧急停桨保护',
+                    '姿态彻底无法挽救',
+                    '无人机被死死卡在边界/地面堵转超过 0.7 秒无法恢复平衡，飞控切断动力停桨！',
+                    drone.x,
+                    drone.y,
+                    false
+                  );
+                }
+              } else {
+                sim.jamTimer = Math.max(0, sim.jamTimer - dt * 2);
+              }
+            }
+          }
+        } else {
+          // 炸机无动力翻滚坠落
+          drone.vy += GRAVITY * dt;
+          drone.x += drone.vx * dt;
+          drone.y += drone.vy * dt;
+          drone.theta += drone.omega * dt;
+          drone.omega *= Math.pow(0.96, dt * 60);
+
+          if (Math.random() < 0.25) {
+            sim.smokes.push({
+              x: drone.x + (Math.random() - 0.5) * 18,
+              y: drone.y - 6,
+              vx: (Math.random() - 0.5) * 16,
+              vy: -22 - Math.random() * 22,
+              r: 6 + Math.random() * 6,
+              alpha: 0.44
+            });
+          }
+
+          if (sim.crashModalTimer > 0) {
+            sim.crashModalTimer -= dt;
+            if (sim.crashModalTimer <= 0) {
+              crashTitle.textContent = sim.crashTitle;
+              crashBadge.textContent = sim.crashBadge;
+              crashDesc.textContent = sim.crashReason;
+              statTilt.textContent = `${sim.peakTiltDeg.toFixed(1)}°`;
+              statImpact.textContent = `${sim.maxImpactG.toFixed(1)} G`;
+              crashOverlay.classList.add('show');
+            }
+          }
+        }
+
+        // 4. 墙壁、天花板与地面边界碰撞
+        const marginX = drone.halfW + 4;
+        const wallSpeedLimit = sim.level === 1 ? 430 : 480;
+
+        if (drone.x < marginX) {
+          drone.x = marginX;
+          if (!drone.crashed && Math.abs(drone.vx) > wallSpeedLimit) {
+            if (sim.level === 1) {
+              triggerCrash('💥 Neo 2 高速撞墙炸机', '高速撞墙', '无人机被撞飞后高速撞击左侧墙壁，触发停桨保护！', marginX, drone.y, false);
+            } else {
+              drone.health = Math.max(0, drone.health - 65);
+              if (drone.health <= 0) triggerCrash('💥 御 4 Pro 结构损坏坠机', '检测到结构损坏', '高速撞击左侧墙壁导致机臂断裂，飞控切断动力！', marginX, drone.y, true);
+            }
+          }
+          drone.vx = Math.abs(drone.vx) * 0.34;
+        } else if (drone.x > W - marginX) {
+          drone.x = W - marginX;
+          if (!drone.crashed && Math.abs(drone.vx) > wallSpeedLimit) {
+            if (sim.level === 1) {
+              triggerCrash('💥 Neo 2 高速撞墙炸机', '高速撞墙', '无人机被撞飞后高速撞击右侧墙壁，触发停桨保护！', W - marginX, drone.y, false);
+            } else {
+              drone.health = Math.max(0, drone.health - 65);
+              if (drone.health <= 0) triggerCrash('💥 御 4 Pro 结构损坏坠机', '检测到结构损坏', '高速撞击右侧墙壁导致机臂断裂，飞控切断动力！', W - marginX, drone.y, true);
+            }
+          }
+          drone.vx = -Math.abs(drone.vx) * 0.34;
+        }
+
+        if (drone.y < 30) {
+          drone.y = 30;
+          if (!drone.crashed && Math.abs(drone.vy) > wallSpeedLimit) {
+            if (sim.level === 1) {
+              triggerCrash('💥 Neo 2 撞击天花板炸机', '高速撞墙', '无人机高速撞击天花板，桨叶受阻停桨！', drone.x, 30, false);
+            } else {
+              drone.health = Math.max(0, drone.health - 60);
+              if (drone.health <= 0) triggerCrash('💥 御 4 Pro 结构损坏坠机', '检测到结构损坏', '高速撞击天花板导致桨叶断裂，飞控切断动力！', drone.x, 30, true);
+            }
+          }
+          drone.vy = Math.abs(drone.vy) * 0.34;
+        }
+
+        if (drone.y > floorY - 17) {
+          drone.y = floorY - 17;
+          const speedNow = Math.hypot(drone.vx, drone.vy);
+          if (!drone.crashed && speedNow > wallSpeedLimit * 0.8) {
+            if (sim.level === 1) {
+              triggerCrash('💥 Neo 2 高速触地炸机', '高速触地', '无人机失控高速撞击地面，触发停桨保护！', drone.x, floorY - 10, false);
+            } else {
+              drone.health = Math.max(0, drone.health - 70);
+              if (drone.health <= 0) triggerCrash('💥 御 4 Pro 结构损坏坠机', '检测到结构损坏', '高速砸向地面导致结构严重损坏，飞控切断动力！', drone.x, floorY - 10, true);
+            }
+          }
+          if (drone.crashed) {
+            drone.vy = -Math.abs(drone.vy) * 0.25;
+            drone.vx *= 0.74;
+            drone.omega *= 0.65;
+            if (Math.abs(drone.vy) < 15) drone.vy = 0;
+          } else {
+            drone.vy = -Math.abs(drone.vy) * 0.24;
+          }
+        }
+
+        // 5. 特效粒子更新
+        sim.shockwaves.forEach(sw => { sw.r += 200 * dt; sw.alpha -= 2.8 * dt; });
+        sim.shockwaves = sim.shockwaves.filter(sw => sw.alpha > 0);
+
+        sim.sparks.forEach(sp => {
+          sp.vy += GRAVITY * 0.8 * dt;
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.life -= dt;
+        });
+        sim.sparks = sim.sparks.filter(sp => sp.life > 0);
+
+        sim.smokes.forEach(sm => {
+          sm.x += sm.vx * dt;
+          sm.y += sm.vy * dt;
+          sm.r += 14 * dt;
+          sm.alpha -= 0.55 * dt;
+        });
+        sim.smokes = sim.smokes.filter(sm => sm.alpha > 0);
+
+        sim.debris.forEach(db => {
+          db.vy += GRAVITY * 0.9 * dt;
+          db.x += db.vx * dt;
+          db.y += db.vy * dt;
+          db.rot += db.vrot * dt;
+          if (db.y > floorY - 4) {
+            db.y = floorY - 4;
+            db.vy *= -0.3;
+            db.vx *= 0.7;
+            db.vrot *= 0.6;
+          }
+        });
+
+        sim.airParticles.forEach(pt => {
+          const thrust = pt.side < 0 ? drone.thrustL : drone.thrustR;
+          pt.p += (drone.crashed ? 0.08 : 1.3 + thrust * 3.1) * dt;
+          if (pt.p >= 1) {
+            pt.p = 0;
+            pt.spread = (Math.random() - 0.5) * 18;
+          }
+        });
+
+        sim.propPhase += dt * (drone.crashed ? 0 : 36 + (drone.thrustL + drone.thrustR) * 30);
+      }
+
+      // ============================================================
+      // 悬浮 HUD 刷新
+      // ============================================================
+      function updateHUD() {
+        const tiltDeg = (drone.theta * 180) / Math.PI;
+        const absTilt = Math.abs(tiltDeg);
+
+        hudTilt.textContent = `倾角 ${tiltDeg >= 0 ? '+' : ''}${tiltDeg.toFixed(1)}°`;
+        hudTilt.className = 'hud-metric' + (absTilt > 60 || drone.crashed ? ' danger' : absTilt > 38 ? ' warn' : '');
+
+        hudImpact.textContent = `冲击 ${sim.maxImpactG.toFixed(1)}G`;
+        if (sim.level === 2) {
+          hudHealth.textContent = `结构 ${Math.round(drone.health)}%`;
+          hudHealth.className = 'hud-metric' + (drone.health < 50 ? ' danger' : '');
+        }
+
+        if (drone.crashed) {
+          hudStatus.textContent = sim.level === 1 ? '💥 安全停桨保护' : '💥 结构损坏/停桨';
+        } else if (drone.extremeRecovery) {
+          hudStatus.textContent = '🔥 120% 强力挽救';
+        } else if (sim.lidarLocked) {
+          hudStatus.textContent = '🔴 激光雷达锁定';
+        } else if (sim.omniLocked) {
+          hudStatus.textContent = '🛡️ 视觉避障中';
+        } else if (sim.recentHitTimer > 0) {
+          hudStatus.textContent = '💥 遭受撞击';
+        } else if (absTilt > 6 || Math.hypot(drone.x - anchorX, drone.y - anchorY) > 14) {
+          hudStatus.textContent = '⚡ 极速差速回正';
+        } else {
+          hudStatus.textContent = '🟢 悬停稳定';
+        }
+
+        // 右上角：左右桨叶旋转图标与油门条
+        const maxScale = sim.level === 1 ? 100 : 120;
+        const lPct = Math.round(drone.thrustL * 100);
+        const rPct = Math.round(drone.thrustR * 100);
+
+        barL.style.width = `${Math.min(100, (lPct / maxScale) * 100)}%`;
+        barR.style.width = `${Math.min(100, (rPct / maxScale) * 100)}%`;
+        valL.textContent = `${lPct}%`;
+        valR.textContent = `${rPct}%`;
+
+        const lOver = !drone.crashed && lPct > 100;
+        const rOver = !drone.crashed && rPct > 100;
+
+        barL.className = 'motor-fill' + (drone.crashed ? ' stop' : lOver ? ' overload' : lPct > rPct + 8 ? ' boost' : '');
+        barR.className = 'motor-fill' + (drone.crashed ? ' stop' : rOver ? ' overload' : rPct > lPct + 8 ? ' boost' : '');
+        valL.className = 'motor-val' + (lOver ? ' overload' : '');
+        valR.className = 'motor-val' + (rOver ? ' overload' : '');
+        iconWrapL.className = 'prop-icon-wrap' + (lOver ? ' overload' : '');
+        iconWrapR.className = 'prop-icon-wrap' + (rOver ? ' overload' : '');
+
+        if (!drone.crashed) {
+          propSvgL.style.transform = `rotate(${(sim.propPhase * 18 * (0.5 + drone.thrustL)) % 360}deg)`;
+          propSvgR.style.transform = `rotate(${-(sim.propPhase * 18 * (0.5 + drone.thrustR)) % 360}deg)`;
+        }
+      }
+
+      // ============================================================
+      // Canvas 绘制函数
+      // ============================================================
+      function drawArrow(x1, y1, x2, y2, color, width, head) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        if (Math.hypot(dx, dy) < 4) return;
+        const ang = Math.atan2(dy, dx);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2 - Math.cos(ang) * head * 0.65, y2 - Math.sin(ang) * head * 0.65);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawPillLabel(text, x, y, bg) {
+        ctx.save();
+        ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+        const w = ctx.measureText(text).width + 14;
+        const h = 22;
+        ctx.fillStyle = bg;
+        drawRoundRect(x - w / 2, y - h / 2, w, h, 8);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x, y + 0.5);
+        ctx.restore();
+      }
+
+      function drawSensors() {
+        if (!sim.avoidanceOn || drone.crashed) return;
+        ctx.save();
+
+        const omniR = sim.level === 1 ? NEO_OMNI_RADIUS : MAVIC_OMNI_RADIUS;
+        const pulse = 1 + Math.sin(sim.time * 4) * 0.02;
+
+        // 全向视觉感知圈
+        ctx.strokeStyle = sim.omniLocked ? 'rgba(245, 158, 11, 0.45)' : 'rgba(6, 182, 212, 0.26)';
+        ctx.fillStyle = sim.omniLocked ? 'rgba(245, 158, 11, 0.05)' : 'rgba(6, 182, 212, 0.035)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(drone.x, drone.y, omniR * pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (sim.omniLocked) {
+          const ang = Math.atan2(ball.y - drone.y, ball.x - drone.x);
+          const warnColor = sim.obstacleDistPx < 60 ? '#ef4444' : '#f59e0b';
+          ctx.strokeStyle = warnColor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(drone.x, drone.y, omniR, ang - 0.42, ang + 0.42);
+          ctx.stroke();
+          const distM = Math.max(0.1, sim.obstacleDistPx / 130).toFixed(1);
+          drawPillLabel(`⚠️ 检测到障碍 ${distM}m`, drone.x, drone.y - 46, warnColor);
+        }
+
+        // Level 2 专属：前向激光雷达扇形光束与红色点云
+        if (sim.level === 2) {
+          const lidarOx = drone.x + Math.cos(drone.theta) * 24 + Math.sin(drone.theta) * 11;
+          const lidarOy = drone.y + Math.sin(drone.theta) * 24 - Math.cos(drone.theta) * 11;
+
+          const grad = ctx.createRadialGradient(lidarOx, lidarOy, 6, lidarOx, lidarOy, LIDAR_RANGE);
+          if (sim.lidarLocked) {
+            grad.addColorStop(0, 'rgba(239, 68, 68, 0.28)');
+            grad.addColorStop(1, 'rgba(239, 68, 68, 0.02)');
+          } else {
+            grad.addColorStop(0, 'rgba(6, 182, 212, 0.22)');
+            grad.addColorStop(1, 'rgba(6, 182, 212, 0.01)');
+          }
+
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(lidarOx, lidarOy);
+          ctx.arc(lidarOx, lidarOy, LIDAR_RANGE, drone.theta - LIDAR_HALF_ANGLE, drone.theta + LIDAR_HALF_ANGLE);
+          ctx.closePath();
+          ctx.fill();
+
+          const scanAng = drone.theta + Math.sin(sim.time * 5.5) * LIDAR_HALF_ANGLE;
+          ctx.strokeStyle = sim.lidarLocked ? 'rgba(239, 68, 68, 0.8)' : 'rgba(34, 211, 238, 0.7)';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(lidarOx, lidarOy);
+          ctx.lineTo(lidarOx + Math.cos(scanAng) * LIDAR_RANGE, lidarOy + Math.sin(scanAng) * LIDAR_RANGE);
+          ctx.stroke();
+
+          if (sim.lidarHits.length > 0) {
+            sim.lidarHits.forEach(hit => {
+              ctx.strokeStyle = 'rgba(239, 68, 68, 0.3)';
+              ctx.lineWidth = 1;
+              ctx.beginPath(); ctx.moveTo(lidarOx, lidarOy); ctx.lineTo(hit.x, hit.y); ctx.stroke();
+
+              ctx.fillStyle = '#ef4444';
+              ctx.beginPath(); ctx.arc(hit.x, hit.y, 3.2, 0, Math.PI * 2); ctx.fill();
+              ctx.fillStyle = '#fef08a';
+              ctx.beginPath(); ctx.arc(hit.x, hit.y, 1.4, 0, Math.PI * 2); ctx.fill();
+            });
+            const distM = Math.max(0.1, sim.obstacleDistPx / 120).toFixed(1);
+            drawPillLabel(`🔴 前向激光雷达锁定: ${distM}m`, drone.x, drone.y - 48, '#dc2626');
+          }
+        }
+        ctx.restore();
+      }
+
+      // 绘制第 1 关：Neo 2 涵道无人机
+      function drawNeo2() {
+        ctx.save();
+        ctx.translate(drone.x, drone.y);
+        ctx.rotate(drone.theta);
+
+        if (!drone.crashed) {
+          sim.airParticles.forEach(pt => {
+            const thrust = pt.side < 0 ? drone.thrustL : drone.thrustR;
+            const isBoost = thrust > 0.65;
+            const px = pt.side * 37 + pt.spread * (0.4 + pt.p * 0.7);
+            const py = 12 + pt.p * (18 + thrust * 58);
+            const alpha = (1 - pt.p) * (0.28 + thrust * 0.55);
+            ctx.strokeStyle = isBoost ? `rgba(249, 115, 22, ${alpha.toFixed(2)})` : `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+            ctx.lineWidth = isBoost ? 3 : 2;
+            ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py + 7 + thrust * 9); ctx.stroke();
+          });
+        }
+
+        [-37, 37].forEach(dx => {
+          const thrust = dx < 0 ? drone.thrustL : drone.thrustR;
+          const isBoost = !drone.crashed && thrust > 0.68;
+          ctx.fillStyle = drone.crashed ? '#cbd5e1' : '#e2e8f0';
+          ctx.strokeStyle = drone.crashed ? '#ef4444' : '#475569';
+          ctx.lineWidth = 2.4;
+          drawRoundRect(dx - 18, -9, 36, 16, 7);
+          ctx.fill(); ctx.stroke();
+
+          const spinW = drone.crashed ? 11 : 11 + Math.sin(sim.propPhase * (isBoost ? 1.8 : 1)) * 3.5;
+          ctx.fillStyle = isBoost ? '#f97316' : '#334155';
+          ctx.beginPath(); ctx.ellipse(dx, -2, spinW, 2.6, 0, 0, Math.PI * 2); ctx.fill();
+
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath(); ctx.arc(dx, -2, 2.8, 0, Math.PI * 2); ctx.fill();
+        });
+
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = drone.crashed ? '#dc2626' : '#334155';
+        ctx.lineWidth = 2.4;
+        drawRoundRect(-24, -12, 48, 22, 10);
+        ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = drone.crashed ? '#ef4444' : sim.omniLocked ? '#f59e0b' : sim.avoidanceOn ? '#06b6d4' : '#10b981';
+        drawRoundRect(-11, -16, 22, 5.5, 3);
+        ctx.fill();
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath(); ctx.arc(13, -1, 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = drone.crashed ? '#ef4444' : '#38bdf8';
+        ctx.beginPath(); ctx.arc(14.5, -2.5, 2, 0, Math.PI * 2); ctx.fill();
+
+        ctx.restore();
+      }
+
+      // 绘制第 2 关：御 4 Pro (深钛灰专业折叠机)
+      function drawMavic4Pro() {
+        ctx.save();
+        ctx.translate(drone.x, drone.y);
+        ctx.rotate(drone.theta);
+
+        if (!drone.crashed) {
+          sim.airParticles.forEach(pt => {
+            const thrust = pt.side < 0 ? drone.thrustL : drone.thrustR;
+            const isOver = thrust > 1.0;
+            const px = pt.side * 44 + pt.spread * (0.4 + pt.p * 0.7);
+            const py = 12 + pt.p * (20 + thrust * 62);
+            const alpha = (1 - pt.p) * (0.3 + thrust * 0.55);
+            ctx.strokeStyle = isOver
+              ? `rgba(239, 68, 68, ${alpha.toFixed(2)})`
+              : thrust > 0.72 ? `rgba(249, 115, 22, ${alpha.toFixed(2)})` : `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+            ctx.lineWidth = isOver ? 3.5 : 2.2;
+            ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py + 8 + thrust * 10); ctx.stroke();
+          });
+        }
+
+        // 起落架
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-22, 8); ctx.lineTo(-26, 18); ctx.lineTo(-18, 18);
+        ctx.moveTo(16, 8);  ctx.lineTo(20, 18);  ctx.lineTo(12, 18);
+        ctx.stroke();
+
+        // 机臂
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.8;
+        drawRoundRect(-48, -6, 30, 8, 4); ctx.fill(); ctx.stroke();
+        drawRoundRect(18, -6, 30, 8, 4);  ctx.fill(); ctx.stroke();
+
+        // 电机座与桨叶
+        [-44, 44].forEach(dx => {
+          const isLeft = dx < 0;
+          const thrust = isLeft ? drone.thrustL : drone.thrustR;
+          const isOver = !drone.crashed && thrust > 1.0;
+          const isBroken = drone.crashed && ((isLeft && drone.brokenSide === -1) || (!isLeft && drone.brokenSide === 1));
+
+          ctx.fillStyle = '#1e293b';
+          drawRoundRect(dx - 5, -12, 10, 10, 3);
+          ctx.fill();
+
+          if (!isBroken) {
+            if (isOver) {
+              ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+              ctx.lineWidth = 3;
+              ctx.beginPath(); ctx.ellipse(dx, -13, 25, 6, 0, 0, Math.PI * 2); ctx.stroke();
+            }
+            const spinW = drone.crashed ? 14 : 18 + Math.sin(sim.propPhase * (isOver ? 2.2 : 1)) * 5;
+            ctx.fillStyle = isOver ? 'rgba(239, 68, 68, 0.85)' : thrust > 0.72 && !drone.crashed ? 'rgba(249, 115, 22, 0.85)' : 'rgba(51, 65, 85, 0.82)';
+            ctx.beginPath(); ctx.ellipse(dx, -13, spinW, 2.8, 0, 0, Math.PI * 2); ctx.fill();
+          }
+        });
+
+        // 机身主体
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = drone.crashed ? '#dc2626' : '#1e293b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-30, 4);
+        ctx.quadraticCurveTo(-24, -13, 4, -14);
+        ctx.lineTo(26, -8);
+        ctx.quadraticCurveTo(32, 0, 22, 8);
+        ctx.lineTo(-22, 9);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        // 状态灯
+        ctx.fillStyle = (drone.crashed || drone.extremeRecovery || sim.lidarLocked) ? '#ef4444' : sim.avoidanceOn ? '#06b6d4' : '#10b981';
+        drawRoundRect(-12, -13, 18, 4, 2);
+        ctx.fill();
+
+        // 前向激光雷达窗口
+        ctx.fillStyle = '#0f172a';
+        drawRoundRect(14, -14, 12, 6, 2.5);
+        ctx.fill();
+        ctx.fillStyle = sim.avoidanceOn && !drone.crashed ? (sim.lidarLocked ? '#ef4444' : '#22d3ee') : '#64748b';
+        ctx.beginPath(); ctx.arc(23, -11, 2.1, 0, Math.PI * 2); ctx.fill();
+
+        // 哈苏三摄云台
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(28, 3, 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); ctx.arc(31, 0.5, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#60a5fa';
+        ctx.beginPath(); ctx.arc(27, 5.5, 2.0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#93c5fd';
+        ctx.beginPath(); ctx.arc(32, 5.5, 1.7, 0, Math.PI * 2); ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawVectors() {
+        const unit = 68;
+        const gForce = drone.mass * GRAVITY;
+        const tRatio = drone.totalThrustForce / gForce;
+
+        // 红色：重力
+        drawArrow(drone.x, drone.y, drone.x, drone.y + unit, '#ef4444', 4.2, 10);
+
+        if (!drone.crashed && tRatio > 0.05) {
+          const tx = drone.x + Math.sin(drone.theta) * tRatio * unit;
+          const ty = drone.y - Math.cos(drone.theta) * tRatio * unit;
+          const liftY = drone.y - Math.cos(drone.theta) * tRatio * unit;
+          const horizX = drone.x + Math.sin(drone.theta) * tRatio * unit;
+
+          if (Math.abs(drone.theta) > 0.05) {
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)';
+            ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(drone.x, liftY); ctx.stroke();
+            ctx.strokeStyle = 'rgba(249, 115, 22, 0.75)';
+            ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(horizX, drone.y); ctx.stroke();
+            ctx.restore();
+          }
+
+          drawArrow(drone.x, drone.y, drone.x, liftY, '#10b981', 4.2, 10);
+          if (Math.abs(horizX - drone.x) > 6) {
+            drawArrow(drone.x, drone.y, horizX, drone.y, '#f97316', 4.2, 10);
+          }
+          drawArrow(drone.x, drone.y, tx, ty, '#2563eb', 4.5, 11);
+        }
+
+        if (!drone.crashed && drone.extremeRecovery) {
+          drawPillLabel('🔥 >60° 120% 强力挽救！', drone.x, drone.y - 54, '#dc2626');
+        }
+      }
+
+      function drawBall() {
+        const cfg = BALLS[sim.ballType];
+
+        // 速度残影
+        sim.trail.forEach(tr => {
+          ctx.fillStyle = `rgba(148, 163, 184, ${Math.max(0, tr.alpha * 0.45).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(tr.x, tr.y, cfg.radius * 0.85, 0, Math.PI * 2); ctx.fill();
+        });
+
+        ctx.save();
+        ctx.translate(ball.x, ball.y);
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+        ctx.beginPath(); ctx.ellipse(0, cfg.radius + 5, cfg.radius * 0.76, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = cfg.color;
+        ctx.strokeStyle = cfg.stroke;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.arc(0, 0, cfg.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        if (sim.ballType === 'basketball') {
+          ctx.strokeStyle = cfg.stripe;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-cfg.radius, 0); ctx.lineTo(cfg.radius, 0);
+          ctx.moveTo(0, -cfg.radius); ctx.lineTo(0, cfg.radius);
+          ctx.stroke();
+        } else if (sim.ballType === 'bowling') {
+          ctx.fillStyle = cfg.stripe;
+          ctx.beginPath();
+          ctx.arc(-6, -6, 3.2, 0, Math.PI * 2);
+          ctx.arc(6, -6, 3.2, 0, Math.PI * 2);
+          ctx.arc(0, 5, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (sim.ballType === 'iron') {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.beginPath(); ctx.arc(-8, -9, 7, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.strokeStyle = cfg.stripe;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(-cfg.radius * 0.7, 0, cfg.radius * 0.65, -0.9, 0.9); ctx.stroke();
+        }
+
+        if (!sim.hasGrabbed) {
+          const bob = Math.sin(sim.time * 5) * 4;
+          drawPillLabel('👇 拖我撞它', 0, -cfg.radius - 20 + bob, '#2563eb');
+        }
+        ctx.restore();
+      }
+
+      function render() {
+        ctx.save();
+        ctx.clearRect(0, 0, W, H);
+
+        if (sim.shakeTimer > 0) {
+          const mag = sim.shakePower * (sim.shakeTimer / 0.38);
+          ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+        }
+
+        // 实验室网格
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 36) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+        }
+        for (let y = 0; y < H; y += 36) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+        }
+
+        // 地面
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(0, floorY, W, H - floorY);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, floorY); ctx.lineTo(W, floorY); ctx.stroke();
+
+        // 悬停原点准星
+        ctx.save();
+        const pulse = 1 + Math.sin(sim.time * 4) * 0.05;
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath(); ctx.arc(anchorX, anchorY, 26 * pulse, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(anchorX - 10, anchorY); ctx.lineTo(anchorX + 10, anchorY);
+        ctx.moveTo(anchorX, anchorY - 10); ctx.lineTo(anchorX, anchorY + 10);
+        ctx.stroke();
+        ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillStyle = '#059669';
+        ctx.textAlign = 'center';
+        ctx.fillText('悬停原点', anchorX, anchorY - 34);
+        ctx.restore();
+
+        // 烟雾与冲击波
+        sim.smokes.forEach(sm => {
+          ctx.fillStyle = `rgba(71, 85, 105, ${Math.max(0, sm.alpha).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2); ctx.fill();
+        });
+        sim.shockwaves.forEach(sw => {
+          ctx.strokeStyle = `rgba(249, 115, 22, ${Math.max(0, sw.alpha).toFixed(2)})`;
+          ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2); ctx.stroke();
+        });
+
+        drawSensors();
+        if (sim.level === 1) drawNeo2();
+        else drawMavic4Pro();
+        drawVectors();
+        drawBall();
+
+        // 断裂碎片与火花
+        sim.debris.forEach(db => {
+          ctx.save();
+          ctx.translate(db.x, db.y);
+          ctx.rotate(db.rot);
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath(); ctx.moveTo(-db.len * 0.5, 0); ctx.lineTo(db.len * 0.5, 0); ctx.stroke();
+          ctx.restore();
+        });
+
+        sim.sparks.forEach(sp => {
+          ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
+          ctx.fillStyle = sp.color;
+          ctx.beginPath(); ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = 1;
+        });
+
+        ctx.restore();
+
+        // 右下角浅灰半透明矢量水印
+        ctx.save();
+        ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.52)';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(WATERMARK_TEXT, W - 14, H - 8);
+        ctx.restore();
+      }
+
+      // ============================================================
+      // 主循环（固定上限 dt 兼容 60Hz / 120Hz / 144Hz）
+      // ============================================================
+      let lastTs = 0;
+      function loop(ts) {
+        if (!lastTs) lastTs = ts;
+        const rawDt = Math.min(0.033, (ts - lastTs) / 1000);
+        lastTs = ts;
+
+        const dt = rawDt * sim.timeScale;
+        sim.time += dt;
+
+        stepPhysics(dt * 0.5);
+        stepPhysics(dt * 0.5);
+
+        render();
+        updateHUD();
+        requestAnimationFrame(loop);
+      }
+
+      // ============================================================
+      // 控件事件绑定
+      // ============================================================
+      tabL1.addEventListener('click', () => switchLevel(1));
+      tabL2.addEventListener('click', () => switchLevel(2));
+
+      avoidBtn.addEventListener('click', () => {
+        sim.avoidanceOn = !sim.avoidanceOn;
+        if (sim.avoidanceOn) {
+          avoidBtn.textContent = '🛡️ 避障：开启 (ON)';
+          avoidBtn.className = 'pill-btn avoid-on';
+        } else {
+          avoidBtn.textContent = '⚠️ 避障：关闭 (OFF)';
+          avoidBtn.className = 'pill-btn avoid-off';
+          sim.omniLocked = false;
+          sim.lidarLocked = false;
+          sim.lidarHits = [];
+        }
+      });
+
+      speedBtn.addEventListener('click', () => {
+        if (sim.timeScale === 1.0) {
+          sim.timeScale = 0.25;
+          speedBtn.textContent = '🐌 慢动作 (0.25x)';
+          speedBtn.className = 'pill-btn speed-slow';
+        } else {
+          sim.timeScale = 1.0;
+          speedBtn.textContent = '⚡ 真实极速 (1.0x)';
+          speedBtn.className = 'pill-btn speed-fast';
+        }
+      });
+
+      resetBtn.addEventListener('click', resetSimulation);
+      overlayResetBtn.addEventListener('click', resetSimulation);
+
+      swapBallBtn.addEventListener('click', () => {
+        sim.ballSide = sim.ballSide === 'right' ? 'left' : 'right';
+        resetBallOnly();
+      });
+
+      helpBtn.addEventListener('click', () => helpModal.classList.add('open'));
+      closeHelpBtn.addEventListener('click', () => helpModal.classList.remove('open'));
+      helpModal.addEventListener('click', (e) => {
+        if (e.target === helpModal) helpModal.classList.remove('open');
+      });
+
+      ballTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          sim.ballType = tab.getAttribute('data-ball');
+          ballTabs.forEach(t => t.classList.toggle('active', t === tab));
+          if (!drone.crashed) resetBallOnly();
+        });
+      });
+
+      // 启动
+      updateCanvasSize();
+      switchLevel(1);
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>
