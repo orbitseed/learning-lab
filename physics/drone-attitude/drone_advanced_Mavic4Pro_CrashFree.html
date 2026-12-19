@@ -1,0 +1,2091 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Mavic 4 Pro 室内碰撞与姿态模式实验室</title>
+<style>
+  :root {
+    --bg-deep: #090f1d;
+    --bg-panel: rgba(15, 23, 42, 0.88);
+    --border-glass: rgba(148, 163, 184, 0.24);
+    --text-main: #f1f5f9;
+    --text-dim: #94a3b8;
+    --c-thrust: #22c55e;    /* 绿色：电机推力/升力 */
+    --c-impact: #ef4444;    /* 红色：撞击力/重力/失锁盲区 */
+    --c-target: #38bdf8;    /* 天蓝色：下视光流/锁定点/漂移圈 */
+    --c-pos: #f8fafc;       /* 亮白色：机身实际位置与正常轨迹 */
+    --c-atti: #f97316;      /* 亮橙色：ATTI姿态模式（无定点滑行） */
+    --c-overshoot: #f59e0b; /* 金黄色：按钮高亮/倾角数值 */
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-deep);
+    color: var(--text-main);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  /* 100vh 全屏驾驶舱三段式布局 */
+  .cockpit {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  /* 顶部极简工具栏 */
+  .top-bar {
+    height: 52px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    background: #0b1221;
+    border-bottom: 1px solid var(--border-glass);
+    gap: 8px;
+    z-index: 20;
+    overflow-x: auto;
+  }
+
+  .top-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .brand-badge {
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: 0.3px;
+    color: #e2e8f0;
+    padding-right: 8px;
+    border-right: 1px solid var(--border-glass);
+    white-space: nowrap;
+  }
+  .brand-badge span {
+    color: var(--c-target);
+  }
+
+  .btn {
+    appearance: none;
+    border: 1px solid var(--border-glass);
+    background: #1e293b;
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn:hover {
+    background: #334155;
+  }
+  .btn:active {
+    transform: scale(0.96);
+  }
+  .btn.active {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: var(--c-target);
+    color: #e0f2fe;
+  }
+  .btn.active-warn {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: var(--c-overshoot);
+    color: #fef3c7;
+  }
+  .btn.btn-info {
+    background: rgba(34, 197, 94, 0.18);
+    border-color: rgba(34, 197, 94, 0.5);
+    color: #bbf7d0;
+  }
+
+  /* 中部全宽主画布容器 */
+  .stage-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+    background: #0b1426;
+  }
+
+  #simCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  /* 四角轻量化悬浮胶囊（禁用 backdrop-filter 保障全平台渲染稳定） */
+  .hud-pill {
+    position: absolute;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-glass);
+    border-radius: 12px;
+    padding: 8px 12px;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* 左上：实时状态读数 */
+  .hud-tl {
+    top: 12px;
+    left: 12px;
+    min-width: 210px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .hud-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-label { color: var(--text-dim); font-size: 11px; }
+  .hud-val { font-weight: 700; font-size: 12px; display: inline-flex; align-items: center; }
+  .status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 5px;
+    background: var(--c-thrust);
+  }
+
+  /* 右上：四电机俯视桨盘饼图（对齐真实 DJI 编号） */
+  .hud-tr {
+    top: 12px;
+    right: 12px;
+    width: 210px;
+    padding: 8px 10px 6px;
+  }
+  .motor-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-bottom: 4px;
+  }
+  .motor-header span:last-child {
+    color: var(--c-thrust);
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .motor-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .pie-label-id {
+    font-size: 10.5px;
+    font-weight: 800;
+    fill: #f8fafc;
+    text-anchor: middle;
+    paint-order: stroke;
+    stroke: rgba(9, 15, 29, 0.9);
+    stroke-width: 2.6px;
+    stroke-linejoin: round;
+  }
+  .pie-label-pct {
+    font-size: 9.5px;
+    font-weight: 700;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    fill: #e2e8f0;
+    text-anchor: middle;
+    paint-order: stroke;
+    stroke: rgba(9, 15, 29, 0.9);
+    stroke-width: 2.4px;
+    stroke-linejoin: round;
+  }
+  .pie-pos-tag {
+    font-size: 9.5px;
+    fill: #94a3b8;
+    text-anchor: middle;
+  }
+
+  /* 左下：全局颜色密码图例 */
+  .hud-bl {
+    bottom: 10px;
+    left: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 6px 11px;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: #cbd5e1;
+  }
+  .swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+  }
+
+  /* 非阻塞坠毁提示条 */
+  .crash-banner {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-130%);
+    background: rgba(127, 29, 29, 0.95);
+    border: 1px solid #f87171;
+    color: #fee2e2;
+    padding: 10px 16px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+    transition: transform 0.25s ease, opacity 0.22s ease;
+    opacity: 0;
+    z-index: 25;
+    pointer-events: auto;
+  }
+  .crash-banner.show {
+    transform: translateX(-50%) translateY(0);
+    opacity: 1;
+  }
+  .crash-banner button {
+    background: #fef2f2;
+    color: #991b1b;
+    border: none;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  /* 轻操作提示 */
+  .hint-chip {
+    position: absolute;
+    bottom: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid var(--border-glass);
+    color: #cbd5e1;
+    font-size: 11px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    pointer-events: none;
+    transition: opacity 0.4s;
+    white-space: nowrap;
+  }
+
+  /* 底部紧凑道具坞 */
+  .bottom-dock {
+    height: 62px;
+    flex-shrink: 0;
+    background: #0b1221;
+    border-top: 1px solid var(--border-glass);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 10px;
+    z-index: 20;
+    overflow-x: auto;
+  }
+
+  .dock-section {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .dock-label {
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-right: 2px;
+    white-space: nowrap;
+  }
+
+  .ball-btn {
+    border: 1px solid var(--border-glass);
+    background: #1e293b;
+    color: var(--text-main);
+    padding: 6px 10px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
+  }
+  .ball-btn.selected {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: var(--c-overshoot);
+    color: #fef3c7;
+  }
+
+  .fire-btn {
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.22);
+    color: #fecaca;
+    padding: 7px 11px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: transform 0.1s, background 0.15s;
+  }
+  .fire-btn:hover { background: rgba(239, 68, 68, 0.34); }
+  .fire-btn:active { transform: scale(0.95); }
+
+  /* 原理说明弹窗（禁用 backdrop-filter） */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.82);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 100;
+  }
+  .modal-backdrop.open { display: flex; }
+
+  .modal-card {
+    width: min(650px, 100%);
+    max-height: 86vh;
+    overflow-y: auto;
+    background: #0f172a;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    border-radius: 16px;
+    padding: 20px 22px;
+    color: #e2e8f0;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+  }
+  .modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-glass);
+  }
+  .modal-head h2 { font-size: 17px; color: #f8fafc; }
+  .modal-close {
+    background: #1e293b;
+    border: 1px solid var(--border-glass);
+    color: #cbd5e1;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .modal-body h3 {
+    font-size: 14px;
+    color: var(--c-target);
+    margin: 14px 0 6px;
+  }
+  .modal-body p, .modal-body li {
+    font-size: 13px;
+    line-height: 1.65;
+    color: #cbd5e1;
+  }
+  .modal-body ul {
+    padding-left: 18px;
+    margin-bottom: 8px;
+  }
+  .guide-box {
+    margin-top: 14px;
+    padding: 12px 14px;
+    background: rgba(56, 189, 248, 0.1);
+    border-left: 3px solid var(--c-target);
+    border-radius: 6px;
+  }
+
+  @media (max-width: 760px) {
+    .hud-tr { width: 162px; padding: 6px 7px 4px; }
+    .hud-tl { min-width: 168px; padding: 6px 9px; }
+    .brand-badge { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="cockpit">
+  <!-- 顶部极简工具栏 -->
+  <header class="top-bar">
+    <div class="top-group">
+      <div class="brand-badge">Mavic 4 Pro <span>室内姿态实验室</span></div>
+      <button class="btn active" id="modeFree">自由沙盒</button>
+      <button class="btn" id="modeOvershoot">超调演示</button>
+      <button class="btn" id="modeAtti">180°翻转失锁</button>
+      <button class="btn" id="modeDrift">远距飘飞失锁</button>
+      <button class="btn" id="modeCrash">坠地停桨演示</button>
+    </div>
+
+    <div class="top-group">
+      <button class="btn active" id="speedNormal">1.0x 真实极速</button>
+      <button class="btn" id="speedSlow">0.25x 慢动作拆解</button>
+      <button class="btn" id="btnPause">⏸ 暂停讲解</button>
+      <button class="btn" id="btnReset">↺ 一键回原点</button>
+      <button class="btn btn-info" id="btnHelp">📖 原理说明</button>
+    </div>
+  </header>
+
+  <!-- 中部全宽主画布 -->
+  <main class="stage-wrap" id="stageWrap">
+    <canvas id="simCanvas"></canvas>
+
+    <!-- 左上角：核心遥测读数 -->
+    <div class="hud-pill hud-tl">
+      <div class="hud-row">
+        <span class="hud-label">飞控模式</span>
+        <span class="hud-val"><span class="status-dot" id="stateDot"></span><span id="stateText">光流定点悬停</span></span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">下视光流(无GPS)</span>
+        <span class="hud-val" style="color:var(--c-target)" id="valVision">正常锁定</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">机体倾角 θ</span>
+        <span class="hud-val" style="color:var(--c-overshoot)" id="valTilt">0.0°</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">当前位置 X</span>
+        <span class="hud-val" style="color:var(--c-pos)" id="valPosX">0.0 cm</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">当前锁定点</span>
+        <span class="hud-val" style="color:var(--c-target)" id="valTargetX">0.0 cm</span>
+      </div>
+      <div class="hud-row">
+        <span class="hud-label">避障 / 空中停桨</span>
+        <span class="hud-val" style="color:#f87171">均已关闭</span>
+      </div>
+      <div class="hud-row" id="rowGroundTimer" style="display:none;">
+        <span class="hud-label">倒扣自救倒计时</span>
+        <span class="hud-val" style="color:#fca5a5" id="valGroundTimer">10.00 s</span>
+      </div>
+    </div>
+
+    <!-- 右上角：四电机俯视桨盘饼图（对齐真实 DJI 电机编号） -->
+    <div class="hud-pill hud-tr">
+      <div class="motor-header">
+        <span>四电机推力 (俯视)</span>
+        <span>DJI 真实编号</span>
+      </div>
+      <svg class="motor-svg" viewBox="0 0 184 152" aria-label="四电机桨盘推力饼图">
+        <!-- 机头朝向标识 -->
+        <text x="92" y="12" text-anchor="middle" font-size="9.5" font-weight="700" fill="#38bdf8">▲ 机头</text>
+
+        <!-- 俯视 X 型碳灰机臂 -->
+        <line x1="92" y1="78" x2="42" y2="44" stroke="#475569" stroke-width="5" stroke-linecap="round" />
+        <line x1="92" y1="78" x2="142" y2="44" stroke="#475569" stroke-width="5" stroke-linecap="round" />
+        <line x1="92" y1="78" x2="42" y2="112" stroke="#475569" stroke-width="5" stroke-linecap="round" />
+        <line x1="92" y1="78" x2="142" y2="112" stroke="#475569" stroke-width="5" stroke-linecap="round" />
+
+        <!-- Mavic 4 Pro 俯视流线型机身与前置球形云台 -->
+        <rect x="81" y="55" width="22" height="46" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.3" />
+        <circle cx="92" cy="54" r="5.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.1" />
+        <!-- 机身左右航灯（左红右绿，与主画布一致） -->
+        <circle cx="67" cy="61" r="2.3" fill="#ef4444" />
+        <circle cx="117" cy="61" r="2.3" fill="#22c55e" />
+
+        <!-- M2 左前（顺时针 CW，对应左侧推力） -->
+        <text x="42" y="16" class="pie-pos-tag">左前 · CW</text>
+        <circle cx="42" cy="44" r="22" fill="#0f172a" stroke="rgba(148,163,184,0.32)" stroke-width="1.2" />
+        <circle id="mPie2" cx="42" cy="44" r="11" fill="none" stroke="#22c55e" stroke-width="22" opacity="0.86"
+                stroke-dasharray="34.5 69.12" transform="rotate(-90 42 44)" />
+        <text x="42" y="42" class="pie-label-id">M2</text>
+        <text x="42" y="54" id="mPct2" class="pie-label-pct">50%</text>
+
+        <!-- M1 右前（逆时针 CCW，对应右侧推力） -->
+        <text x="142" y="16" class="pie-pos-tag">右前 · CCW</text>
+        <circle cx="142" cy="44" r="22" fill="#0f172a" stroke="rgba(148,163,184,0.32)" stroke-width="1.2" />
+        <circle id="mPie1" cx="142" cy="44" r="11" fill="none" stroke="#22c55e" stroke-width="22" opacity="0.86"
+                stroke-dasharray="34.5 69.12" transform="rotate(-90 142 44)" />
+        <text x="142" y="42" class="pie-label-id">M1</text>
+        <text x="142" y="54" id="mPct1" class="pie-label-pct">50%</text>
+
+        <!-- M3 左后（逆时针 CCW，对应左侧推力） -->
+        <circle cx="42" cy="112" r="22" fill="#0f172a" stroke="rgba(148,163,184,0.32)" stroke-width="1.2" />
+        <circle id="mPie3" cx="42" cy="112" r="11" fill="none" stroke="#22c55e" stroke-width="22" opacity="0.86"
+                stroke-dasharray="34.5 69.12" transform="rotate(-90 42 112)" />
+        <text x="42" y="110" class="pie-label-id">M3</text>
+        <text x="42" y="122" id="mPct3" class="pie-label-pct">50%</text>
+        <text x="42" y="146" class="pie-pos-tag">左后 · CCW</text>
+
+        <!-- M4 右后（顺时针 CW，对应右侧推力） -->
+        <circle cx="142" cy="112" r="22" fill="#0f172a" stroke="rgba(148,163,184,0.32)" stroke-width="1.2" />
+        <circle id="mPie4" cx="142" cy="112" r="11" fill="none" stroke="#22c55e" stroke-width="22" opacity="0.86"
+                stroke-dasharray="34.5 69.12" transform="rotate(-90 142 112)" />
+        <text x="142" y="110" class="pie-label-id">M4</text>
+        <text x="142" y="122" id="mPct4" class="pie-label-pct">50%</text>
+        <text x="142" y="146" class="pie-pos-tag">右后 · CW</text>
+      </svg>
+    </div>
+
+    <!-- 左下角：全局锁定颜色密码 -->
+    <div class="hud-pill hud-bl">
+      <span class="legend-item"><i class="swatch" style="background:var(--c-thrust)"></i>电机推力</span>
+      <span class="legend-item"><i class="swatch" style="background:var(--c-impact)"></i>撞击/盲区</span>
+      <span class="legend-item"><i class="swatch" style="background:var(--c-target)"></i>光流与目标点</span>
+      <span class="legend-item"><i class="swatch" style="background:var(--c-pos)"></i>机身轨迹</span>
+      <span class="legend-item"><i class="swatch" style="background:var(--c-atti)"></i>ATTI失锁滑行</span>
+    </div>
+
+    <div class="hint-chip" id="hintChip">按住画布向后拖拽，像弹弓一样发射小球撞击无人机</div>
+
+    <!-- 非阻塞坠毁提示条 -->
+    <div class="crash-banner" id="crashBanner">
+      <span>💥 倒扣触地已满 10.0 秒仍无法翻正，四电机已安全停桨！</span>
+      <button id="btnCrashReset">重新起飞</button>
+    </div>
+  </main>
+
+  <!-- 底部紧凑控制坞 -->
+  <footer class="bottom-dock">
+    <div class="dock-section">
+      <span class="dock-label">选择撞击球：</span>
+      <button class="ball-btn" data-ball="pingpong">🏓 乒乓球</button>
+      <button class="ball-btn selected" data-ball="tennis">🎾 网球</button>
+      <button class="ball-btn" data-ball="basket">🏀 篮球</button>
+      <button class="ball-btn" data-ball="iron">🪨 实心铁球</button>
+    </div>
+
+    <div class="dock-section">
+      <span class="dock-label">快捷发射：</span>
+      <button class="fire-btn" id="fireLeft">⚡ 左侧平射</button>
+      <button class="fire-btn" id="fireDrift">💨 远距横推(失锁)</button>
+      <button class="fire-btn" id="fireFlip">🔄 180°空中翻转</button>
+      <button class="fire-btn" id="fireHeavy">💥 坠地重击</button>
+    </div>
+  </footer>
+</div>
+
+<!-- 原理说明弹窗 -->
+<div class="modal-backdrop" id="helpModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>🔬 Mavic 4 Pro 室内无 GPS 碰撞与姿态模式原理</h2>
+      <button class="modal-close" id="btnCloseModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <h3>1. 室内无 GPS：下视光流传感器与 10~20 cm 漂移容差</h3>
+      <p>在室内没有 GPS 卫星信号时，无人机依靠腹部向下的<strong>光流摄像头（天蓝色光锥）</strong>盯住地面纹理来“定住”。轻微受撞后，飞控会通过<strong>适度阻尼的 PID 控制</strong>倾斜机身往回拉（可见 1~2 次清晰小幅超调后迅速收敛），并因光流容差自然停在原锁定点周围 <strong>10~20 厘米</strong> 的误差圈内。</p>
+
+      <h3>2. 哪两种情况会触发姿态模式（ATTI）并换新定点？</h3>
+      <ul>
+        <li><strong>条件 A · 180° 翻转失锁</strong>：倾角超过 <strong>65°</strong> 时下视光流光锥变为<strong>红色虚线盲区</strong>；一旦翻转超过 <strong>160°~180°</strong>，视觉定位彻底丢失。</li>
+        <li><strong>条件 B · 远距飘飞失锁</strong>：被猛推后水平飘离当前锁定点超过 <strong>±75 cm</strong>（越过光流跟踪极限虚线），下视视觉定位反应不过来、特征点跟丢，同样会触发 <code>远距超限 · 视觉失锁</code>。</li>
+        <li><strong>ATTI 滑行与重锁新定点</strong>：进入橙色 <strong>ATTI 姿态模式</strong> 后，飞控放弃追回旧定点，只保持机身水平并在温和空气阻尼下慢慢滑行刹停；当速度降到极低且机身水平持续 <strong>0.55 秒</strong> 后，下视光流重新锁定当前位置为<strong>全新定点</strong>。</li>
+      </ul>
+
+      <h3>3. 永不停桨与触地 10 秒倒扣自救保护</h3>
+      <p>本实验彻底关闭动态避障，无人机硬吃所有撞击。只要仍在空中，无论倾角多大、是否倒扣，四电机绝不熄火；即便落地也不立刻停桨——如果机身仍正立，高度环会直接拉起复飞；只有倒扣卡地无法翻正时，电机才会持续挣扎等待满 <strong>10.0 秒</strong>，确认救不回来后再执行停桨并弹出坠毁提示（期间若被外力撞翻正，倒计时会立刻清零并重新起飞）。</p>
+
+      <div class="guide-box">
+        <strong>👨‍👩‍👧 亲子探索三个动手小实验：</strong><br />
+        ① 点击 <strong>超调演示</strong>：观察天蓝色光锥始终有效，右上角 M1~M4 俯视桨盘饼图动态拉锯，1~2 次小幅超调后稳稳停在 10~20 cm 漂移圈内。<br />
+        ② 点击 <strong>远距飘飞失锁</strong> 或 <strong>180°翻转失锁</strong> + <code>0.25x 慢动作拆解</code>：对比两种失锁如何切入橙色 ATTI、滑行刹停并在新位置重新定住！<br />
+        ③ 点击 <strong>坠地停桨演示</strong>：观察机身倒扣落地后不停桨、持续 10.0 秒自救倒计时及超时停桨的全过程（你也可以在 10 秒内用球把它撞翻正救活！）。
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ================= 统一版权水印配置（一键修改） =================
+const WATERMARK_TEXT = '© 2026 OrbitSeed Learning Lab';
+
+(function () {
+  'use strict';
+
+  // ---------------- DOM 引用 ----------------
+  const stageWrap = document.getElementById('stageWrap');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  const stateDot = document.getElementById('stateDot');
+  const stateText = document.getElementById('stateText');
+  const valVision = document.getElementById('valVision');
+  const valTilt = document.getElementById('valTilt');
+  const valPosX = document.getElementById('valPosX');
+  const valTargetX = document.getElementById('valTargetX');
+  const rowGroundTimer = document.getElementById('rowGroundTimer');
+  const valGroundTimer = document.getElementById('valGroundTimer');
+  const crashBanner = document.getElementById('crashBanner');
+  const hintChip = document.getElementById('hintChip');
+
+  // 对应真实 DJI 编号：M1右前、M2左前、M3左后、M4右后
+  const PIE_CIRC = 2 * Math.PI * 11;
+  const mPies = [
+    document.getElementById('mPie1'),
+    document.getElementById('mPie2'),
+    document.getElementById('mPie3'),
+    document.getElementById('mPie4')
+  ];
+  const mPcts = [
+    document.getElementById('mPct1'),
+    document.getElementById('mPct2'),
+    document.getElementById('mPct3'),
+    document.getElementById('mPct4')
+  ];
+
+  // ---------------- 颜色密码常量 ----------------
+  const COLORS = {
+    thrust: '#22c55e',
+    impact: '#ef4444',
+    target: '#38bdf8',
+    pos: '#f8fafc',
+    atti: '#f97316',
+    overshoot: '#f59e0b',
+    grid: 'rgba(148, 163, 184, 0.08)'
+  };
+
+  // ---------------- 物理参数与世界尺度 ----------------
+  // 右手坐标系：X 水平向右，Z 竖直向上，Y 垂直纸面向内 (X × Y = Z)
+  const GRAVITY = 9.81;
+  const ORIGIN_X = 0.0;
+  const ORIGIN_Z = 1.15;          // 初始悬停高度 1.15 m（精确居中于画布）
+  const DRONE_MASS = 1.06;        // Mavic 4 Pro 约 1.06 kg
+  const DRONE_WIDTH = 0.38;       // 机身宽 38 cm
+  const DRONE_HEIGHT = 0.11;      // 机身含云台高 11 cm
+  const ARM_HALF = 0.17;          // 电机力臂半长
+  const DRONE_INERTIA = 0.022;    // 转动惯量 kg·m²
+  const MAX_TOTAL_THRUST = DRONE_MASS * GRAVITY * 2.55;
+  const GROUND_CONTACT_Z = 0.065; // 机身触地高度
+  const GROUND_STUCK_TIMEOUT = 10.0; // 倒扣触地无法翻正时等待 10.0 秒再停桨
+
+  // 室内下视光流传感器阈值
+  const VISION_BLIND_DEG = 65;    // 倾角 > 65° 下视光流进入红盲区
+  const VISION_FLIP_DEG = 160;    // 翻转 >= 160°~180° 彻底丢失定位，触发 ATTI
+  const VISION_DRIFT_LIMIT = 0.75;// 偏离当前锁定点 > ±75cm，光流跟丢触发 ATTI
+  const ATTI_RELOCK_TIME = 0.55;  // ATTI 刹停稳住 0.55s 后重新锁定新定点
+
+  // 适度阻尼 PID（1~2 次清晰小幅超调后迅速收敛稳定）
+  const PID = {
+    kpX: 1.35,
+    kdX: 0.72,
+    maxTilt: 0.65,
+    kpZ: 14.5,
+    kdZ: 6.0,
+    kpTheta: 1.60,
+    kdTheta: 0.30
+  };
+
+  // 四种撞击球配置
+  const BALL_PRESETS = {
+    pingpong: { name: '乒乓球',   mass: 0.035, radius: 0.036, color: '#f8fafc', stroke: '#f59e0b', speed: 7.2,  restitution: 0.82 },
+    tennis:   { name: '网球',     mass: 0.32,  radius: 0.052, color: '#bef264', stroke: '#65a30d', speed: 8.4,  restitution: 0.72 },
+    basket:   { name: '篮球',     mass: 0.72,  radius: 0.092, color: '#f97316', stroke: '#7c2d12', speed: 9.4,  restitution: 0.62 },
+    iron:     { name: '实心铁球', mass: 1.55,  radius: 0.078, color: '#64748b', stroke: '#cbd5e1', speed: 11.4, restitution: 0.45 }
+  };
+
+  // ---------------- 仿真状态 ----------------
+  let timeScale = 1.0;        // 默认 1.0x 真实极速
+  let isPaused = false;
+  let selectedBallKey = 'tennis';
+  let simTime = 0;
+  let hudAccum = 0;           // HUD 节流至 ~10Hz，防止高频 DOM 重排
+
+  let drone = null;
+  let balls = [];
+  let particles = [];
+  let impactFlashes = [];
+  let trail = [];
+  let floatingNotices = [];   // 画布内短暂漂浮提示（如：180°失锁 / 远距失锁 / 重锁新定点）
+
+  // 弹弓拖拽状态
+  const dragState = {
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    currX: 0,
+    currY: 0
+  };
+
+  // 视口映射与预缓存渐变
+  const view = {
+    width: 800,
+    height: 500,
+    dpr: 1,
+    ppm: 210,
+    originPxX: 400,
+    groundPxY: 440,
+    groundGrad: null
+  };
+
+  // ---------------- 基础工具函数 ----------------
+  function clamp(v, min, max) {
+    return v < min ? min : (v > max ? max : v);
+  }
+
+  function wrapAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function drawRoundRect(c, x, y, w, h, r) {
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    c.beginPath();
+    c.moveTo(x + rad, y);
+    c.lineTo(x + w - rad, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + rad);
+    c.lineTo(x + w, y + h - rad);
+    c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    c.lineTo(x + rad, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - rad);
+    c.lineTo(x, y + rad);
+    c.quadraticCurveTo(x, y, x + rad, y);
+    c.closePath();
+  }
+
+  function worldToScreen(wx, wz) {
+    return {
+      x: view.originPxX + wx * view.ppm,
+      y: view.groundPxY - wz * view.ppm
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    return {
+      x: (sx - view.originPxX) / view.ppm,
+      z: (view.groundPxY - sy) / view.ppm
+    };
+  }
+
+  function pushNotice(wx, wz, text, color) {
+    floatingNotices.push({
+      x: wx,
+      z: wz + 0.18,
+      text: text,
+      color: color || '#f97316',
+      life: 1.65,
+      maxLife: 1.65
+    });
+  }
+
+  // ---------------- 初始化 / 重置无人机 ----------------
+  function resetSimulation() {
+    drone = {
+      x: ORIGIN_X,
+      z: ORIGIN_Z,
+      vx: 0,
+      vz: 0,
+      theta: 0,               // 0=水平，正值=顺时针向右倾
+      omega: 0,
+      anchorX: ORIGIN_X,      // 当前光流基准锚点（重锁后会搬到新位置）
+      targetX: ORIGIN_X,      // 当前 PID 目标点（受轻撞会在锚点 10~20cm 漂移）
+      targetZ: ORIGIN_Z,
+      hasDrifted: false,
+      relockedCount: 0,       // 已换过几次新定点
+      thrustLeft: DRONE_MASS * GRAVITY * 0.5,
+      thrustRight: DRONE_MASS * GRAVITY * 0.5,
+      propPhase: 0,
+      propSpeed: 1.0,
+      motorsActive: true,     // 空中永不停桨！
+      attiMode: false,        // 是否处于 ATTI 姿态模式（无定点，靠空气阻尼刹停）
+      attiReason: '',         // 'FLIP' | 'DRIFT'
+      attiCalmTimer: 0,       // ATTI 模式下平稳停住计时，满 0.55s 重新定点
+      visionBlind: false,     // 倾角过大导致下视光流盲区
+      state: 'HOVERING',      // HOVERING | RECOVERING | TUMBLING | ATTI | GROUNDED_SPINNING | CRASHED
+      groundTimer: 0
+    };
+
+    balls = [];
+    particles = [];
+    impactFlashes = [];
+    trail = [];
+    floatingNotices = [];
+    simTime = 0;
+
+    crashBanner.classList.remove('show');
+    rowGroundTimer.style.display = 'none';
+    updateHUD();
+  }
+
+  // ---------------- 生成 10~20 cm 真实光流漂移误差 ----------------
+  function assignRealisticDriftTarget(impactDirX) {
+    const dist = 0.10 + Math.random() * 0.10; // 严格落在 10~20 cm 环形容差圈
+    let sign = impactDirX >= 0 ? 1 : -1;
+    if (Math.random() < 0.3) sign = -sign;
+    drone.targetX = drone.anchorX + sign * dist;
+    drone.targetZ = ORIGIN_Z + (Math.random() - 0.5) * 0.03;
+    drone.hasDrifted = true;
+  }
+
+  // ---------------- 触发 ATTI 姿态模式 ----------------
+  function enterAttiMode(reason, noticeText) {
+    if (drone.attiMode || !drone.motorsActive) return;
+    drone.attiMode = true;
+    drone.attiReason = reason;
+    drone.attiCalmTimer = 0;
+    pushNotice(drone.x, drone.z, noticeText, COLORS.atti);
+  }
+
+  // ---------------- 粒子特效 ----------------
+  function spawnParticles(wx, wz, count, color, speedScale) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.6 + Math.random() * 2.1) * (speedScale || 1);
+      particles.push({
+        x: wx,
+        z: wz,
+        vx: Math.cos(ang) * spd,
+        vz: Math.sin(ang) * spd + 0.7,
+        life: 0.35 + Math.random() * 0.3,
+        maxLife: 0.65,
+        color: color,
+        size: 2 + Math.random() * 2.4
+      });
+    }
+  }
+
+  // ---------------- 发射撞击球 ----------------
+  function launchBall(wx, wz, vx, vz, key) {
+    const preset = BALL_PRESETS[key || selectedBallKey];
+    balls.push({
+      x: wx,
+      z: wz,
+      vx: vx,
+      vz: vz,
+      mass: preset.mass,
+      radius: preset.radius,
+      color: preset.color,
+      stroke: preset.stroke,
+      restitution: preset.restitution,
+      hitDrone: false,
+      age: 0
+    });
+    hintChip.style.opacity = '0';
+  }
+
+  function quickFire(type) {
+    if (drone.state === 'CRASHED') resetSimulation();
+    const key = type === 'heavy' ? 'iron' : (type === 'flip' || type === 'drift' ? 'basket' : selectedBallKey);
+    const preset = BALL_PRESETS[key];
+
+    if (type === 'left') {
+      launchBall(drone.x - 1.32, drone.z + 0.05, preset.speed, 0.75, key);
+    } else if (type === 'drift') {
+      // 水平猛推（击中重心附近减少翻滚，把无人机推出 >75cm 触发远距视觉失锁）
+      launchBall(drone.x - 1.25, drone.z + 0.02, 11.4, 0.9, 'basket');
+    } else if (type === 'flip') {
+      // 从斜下方精准托击一侧机臂，让无人机在空中完成 180°+ 翻转且不坠地，触发 ATTI 滑行重锁
+      const dir = drone.x > 0.35 ? -1 : 1;
+      const startZ = Math.max(0.22, drone.z - 0.78);
+      launchBall(drone.x - dir * 0.55, startZ, dir * 2.6, 6.2, 'basket');
+    } else if (type === 'heavy') {
+      // 右上斜下精准砸击右侧机臂：触发高速翻转倒扣落地 + 10 秒自救倒计时停桨
+      launchBall(drone.x + 0.28, drone.z + 0.75, -1.6, -6.8, 'iron');
+    }
+  }
+
+  // ---------------- 物理核心步进 ----------------
+  function stepPhysics(dt) {
+    simTime += dt;
+
+    // 1. 更新小球运动与刚体碰撞（彻底禁用动态避障，无人机绝不闪躲）
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      b.age += dt;
+      b.vz -= GRAVITY * dt;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+
+      if (b.z - b.radius < 0) {
+        b.z = b.radius;
+        b.vz = -b.vz * 0.55;
+        b.vx *= 0.82;
+      }
+
+      if (!b.hitDrone) {
+        const dx = b.x - drone.x;
+        const dz = b.z - drone.z;
+        const cosT = Math.cos(drone.theta);
+        const sinT = Math.sin(drone.theta);
+        const lx = dx * cosT - dz * sinT;
+        const lz = dx * sinT + dz * cosT;
+
+        const halfW = DRONE_WIDTH * 0.52;
+        const halfH = DRONE_HEIGHT * 0.55;
+        const clampedX = clamp(lx, -halfW, halfW);
+        const clampedZ = clamp(lz, -halfH, halfH);
+        const distX = lx - clampedX;
+        const distZ = lz - clampedZ;
+        const distSq = distX * distX + distZ * distZ;
+
+        if (distSq <= b.radius * b.radius) {
+          b.hitDrone = true;
+
+          // 基于 OBB 最近表面点计算真实接触点与表面法线（由球指向无人机）
+          const rx = clampedX * cosT + clampedZ * sinT;
+          const rz = -clampedX * sinT + clampedZ * cosT;
+          const contactX = drone.x + rx;
+          const contactZ = drone.z + rz;
+
+          let nx, nz;
+          const dist = Math.sqrt(distSq);
+          if (dist > 1e-5) {
+            nx = (-distX * cosT - distZ * sinT) / dist;
+            nz = (distX * sinT - distZ * cosT) / dist;
+          } else {
+            const cLen = Math.hypot(drone.x - b.x, drone.z - b.z) || 1;
+            nx = (drone.x - b.x) / cLen;
+            nz = (drone.z - b.z) / cLen;
+          }
+
+          const rvx = drone.vx - b.vx;
+          const rvz = drone.vz - b.vz;
+          const velAlongNormal = rvx * nx + rvz * nz;
+          if (velAlongNormal < 0) {
+            const j = -(1 + b.restitution) * velAlongNormal / (1 / DRONE_MASS + 1 / b.mass);
+            const impX = j * nx;
+            const impZ = j * nz;
+
+            drone.vx += impX / DRONE_MASS;
+            drone.vz += impZ / DRONE_MASS;
+            b.vx -= impX / b.mass;
+            b.vz -= impZ / b.mass;
+
+            // 真实偏心碰撞力矩（顺时针 +theta 为正）
+            let torqueImpulse = (rz * impX - rx * impZ) * 1.15;
+            if (Math.abs(torqueImpulse) < 0.025) {
+              torqueImpulse += (impX >= 0 ? 1 : -1) * Math.hypot(impX, impZ) * 0.02;
+            }
+            drone.omega = clamp(drone.omega + torqueImpulse / DRONE_INERTIA, -28, 28);
+
+            // 若当前仍在光流定点模式下，施加 10~20 cm 真实漂移容差
+            if (!drone.attiMode) {
+              assignRealisticDriftTarget(impX);
+            } else {
+              drone.attiCalmTimer = 0;
+            }
+
+            impactFlashes.push({
+              x: contactX,
+              z: contactZ,
+              fx: impX,
+              fz: impZ,
+              life: 0.65,
+              maxLife: 0.65
+            });
+            spawnParticles(contactX, contactZ, 12, COLORS.impact, 1.0);
+          }
+        }
+      }
+
+      if (b.age > 5.0 || Math.abs(b.x) > 5.0) {
+        balls.splice(i, 1);
+      }
+    }
+
+    // 2. 室内无 GPS 下视光流状态监测
+    const absDeg = Math.abs(drone.theta) * 180 / Math.PI;
+    drone.visionBlind = absDeg > VISION_BLIND_DEG;
+
+    if (drone.motorsActive && !drone.attiMode && drone.z > GROUND_CONTACT_Z + 0.02) {
+      // 条件 A：180° 空中翻转丢失定位
+      if (absDeg >= VISION_FLIP_DEG) {
+        enterAttiMode('FLIP', '180° 翻转 · 视觉失锁 → ATTI');
+      }
+      // 条件 B：水平飘离当前锁定锚点超过 ±75cm，下视光流跟丢
+      else if (Math.abs(drone.x - drone.anchorX) > VISION_DRIFT_LIMIT) {
+        enterAttiMode('DRIFT', '远距超限(>75cm) · 视觉失锁 → ATTI');
+      }
+    }
+
+    // 3. 无人机飞控 PID（空中永不停桨）
+    if (drone.motorsActive) {
+      let desiredTilt = 0;
+
+      if (drone.attiMode) {
+        // ATTI 姿态模式：不追回旧定点！飞控仅努力把机身拉回水平，让机身靠温和阻尼慢慢停下
+        desiredTilt = 0;
+      } else {
+        // 光流定点模式：适度阻尼 PID（1~2 次清晰小幅超调后快速稳住）
+        const ex = drone.targetX - drone.x;
+        desiredTilt = clamp(PID.kpX * ex - PID.kdX * drone.vx, -PID.maxTilt, PID.maxTilt);
+      }
+
+      const ez = drone.targetZ - drone.z;
+      const cosTilt = Math.cos(drone.theta);
+      let totalThrust;
+
+      if (drone.state === 'GROUNDED_SPINNING') {
+        totalThrust = DRONE_MASS * GRAVITY * 0.72;
+      } else if (cosTilt < 0.15) {
+        // 大倾角或倒扣状态：绝不停桨，但主动降低总油门避免反向猛推砸地，同时保留足够差动推力迅速翻正
+        totalThrust = DRONE_MASS * GRAVITY * 0.55;
+      } else {
+        const thrustComp = 1 / Math.max(cosTilt, 0.28);
+        totalThrust = (DRONE_MASS * GRAVITY + PID.kpZ * ez - PID.kdZ * drone.vz) * thrustComp;
+        totalThrust = clamp(totalThrust, DRONE_MASS * GRAVITY * 0.40, MAX_TOTAL_THRUST);
+      }
+
+      const angleErr = wrapAngle(desiredTilt - drone.theta);
+      const torqueCmd = PID.kpTheta * angleErr - PID.kdTheta * drone.omega;
+      const deltaT = clamp(torqueCmd / (ARM_HALF * 2), -totalThrust * 0.48, totalThrust * 0.48);
+
+      drone.thrustLeft = clamp(totalThrust * 0.5 + deltaT, 0.8, MAX_TOTAL_THRUST * 0.6);
+      drone.thrustRight = clamp(totalThrust * 0.5 - deltaT, 0.8, MAX_TOTAL_THRUST * 0.6);
+
+      drone.propSpeed = 1.0;
+      drone.propPhase += dt * 62;
+    } else {
+      drone.thrustLeft = 0;
+      drone.thrustRight = 0;
+      drone.propSpeed = Math.max(0, drone.propSpeed - dt * 2.5);
+      drone.propPhase += dt * 62 * drone.propSpeed;
+    }
+
+    // 4. 刚体动力学积分
+    const netThrust = drone.thrustLeft + drone.thrustRight;
+    const fxThrust = netThrust * Math.sin(drone.theta);
+    const fzThrust = netThrust * Math.cos(drone.theta);
+
+    // ATTI 模式下给予略温和但清晰的空气阻尼，让无人机自然滑行并慢慢停下
+    const dragCoeffX = drone.attiMode ? 1.35 : 0.28;
+    const dragX = -dragCoeffX * drone.vx;
+    const dragZ = -0.30 * drone.vz;
+
+    const ax = (fxThrust + dragX) / DRONE_MASS;
+    const az = (fzThrust + dragZ) / DRONE_MASS - GRAVITY;
+    const netTorque = (drone.thrustLeft - drone.thrustRight) * ARM_HALF - 0.01 * drone.omega;
+    const alpha = netTorque / DRONE_INERTIA;
+
+    if (Number.isFinite(ax) && Number.isFinite(az) && Number.isFinite(alpha)) {
+      drone.vx += ax * dt;
+      drone.vz += az * dt;
+      drone.omega += alpha * dt;
+      drone.x += drone.vx * dt;
+      drone.z += drone.vz * dt;
+      drone.theta = wrapAngle(drone.theta + drone.omega * dt);
+    }
+
+    // 屏幕左右/顶部软边界（室内墙壁）
+    const halfWorldW = Math.max(1.25, (view.width / view.ppm) * 0.46);
+    if (drone.x < -halfWorldW) {
+      drone.x = -halfWorldW;
+      drone.vx = Math.abs(drone.vx) * 0.35;
+    } else if (drone.x > halfWorldW) {
+      drone.x = halfWorldW;
+      drone.vx = -Math.abs(drone.vx) * 0.35;
+    }
+    const maxWorldZ = Math.max(1.8, (view.groundPxY - 35) / view.ppm);
+    if (drone.z > maxWorldZ) {
+      drone.z = maxWorldZ;
+      drone.vz = -Math.abs(drone.vz) * 0.35;
+    }
+
+    // 5. 触地检测与【正立复飞不停桨 / 倒扣卡地等待 10.0 秒停桨】逻辑
+    const touchingGround = drone.z <= GROUND_CONTACT_Z;
+    const isInvertedStuck = Math.abs(drone.theta) > Math.PI * 0.45; // 倾角超 81° 视为倒扣卡地
+    if (touchingGround) {
+      drone.z = GROUND_CONTACT_Z;
+      if (drone.vz < -0.5) {
+        drone.vz = -drone.vz * 0.22;
+        spawnParticles(drone.x, 0.02, 8, '#94a3b8', 0.8);
+      } else if (drone.vz < 0) {
+        drone.vz = 0;
+      }
+      drone.vx *= Math.pow(0.08, dt);
+
+      if (isInvertedStuck) {
+        // 倒扣触地：电机不停桨，持续挣扎等待 10 秒；若期间被外力撞翻正可立刻复飞
+        if (Math.abs(drone.omega) < 6.0) {
+          drone.omega *= Math.pow(0.12, dt);
+          const targetFlat = drone.theta > 0 ? Math.PI : -Math.PI;
+          drone.theta += (targetFlat - drone.theta) * Math.min(1, dt * 6);
+        }
+
+        if (drone.motorsActive) {
+          drone.state = 'GROUNDED_SPINNING';
+          drone.groundTimer += dt;
+          if (Math.random() < 0.6) {
+            spawnParticles(drone.x + (Math.random() - 0.5) * 0.34, 0.02, 1, COLORS.overshoot, 1.1);
+          }
+          if (drone.groundTimer >= GROUND_STUCK_TIMEOUT) {
+            drone.motorsActive = false;
+            drone.state = 'CRASHED';
+            crashBanner.classList.add('show');
+          }
+        }
+      } else {
+        // 正立触地：绝不停桨！清零倒计时，由高度 PID 直接拉起复飞
+        drone.groundTimer = 0;
+        drone.omega *= Math.pow(0.15, dt);
+        drone.theta *= Math.pow(0.1, dt);
+        if (drone.motorsActive) {
+          drone.state = drone.attiMode ? 'ATTI' : 'RECOVERING';
+        }
+      }
+    } else {
+      // 在空中：绝不停桨
+      drone.groundTimer = 0;
+      const degNow = Math.abs(drone.theta) * 180 / Math.PI;
+
+      if (drone.attiMode) {
+        // ATTI 模式下检测是否已翻正且慢慢刹停 -> 满 0.55s 后换新定点
+        if (degNow < 8 && Math.abs(drone.vx) < 0.06 && Math.abs(drone.vz) < 0.14) {
+          drone.attiCalmTimer += dt;
+          if (drone.attiCalmTimer >= ATTI_RELOCK_TIME) {
+            drone.attiMode = false;
+            drone.attiReason = '';
+            drone.attiCalmTimer = 0;
+            drone.anchorX = drone.x;
+            drone.targetX = drone.x;
+            drone.targetZ = clamp(drone.z, 0.75, 1.55);
+            drone.hasDrifted = false;
+            drone.relockedCount++;
+            const cmText = (drone.anchorX * 100 >= 0 ? '+' : '') + (drone.anchorX * 100).toFixed(0) + 'cm';
+            pushNotice(drone.x, drone.z, '光流恢复 · 锁定新定点 ' + cmText, COLORS.target);
+          }
+        } else {
+          drone.attiCalmTimer = 0;
+        }
+        drone.state = degNow > 55 ? 'TUMBLING' : 'ATTI';
+      } else {
+        const posErr = Math.abs(drone.x - drone.targetX);
+        if (degNow > 55) {
+          drone.state = 'TUMBLING';
+        } else if (posErr > 0.03 || Math.abs(drone.vx) > 0.07 || degNow > 5) {
+          drone.state = 'RECOVERING';
+        } else {
+          drone.state = 'HOVERING';
+        }
+      }
+    }
+
+    // 6. 记录机身轨迹（区分正常亮白色 vs ATTI 亮橙色）
+    trail.push({ x: drone.x, z: drone.z, atti: drone.attiMode });
+    if (trail.length > 200) trail.shift();
+
+    // 7. 更新粒子、闪光与飘字
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      p.vz -= GRAVITY * 0.6 * dt;
+      p.x += p.vx * dt;
+      p.z = Math.max(0.01, p.z + p.vz * dt);
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+    for (let i = impactFlashes.length - 1; i >= 0; i--) {
+      impactFlashes[i].life -= dt;
+      if (impactFlashes[i].life <= 0) impactFlashes.splice(i, 1);
+    }
+    for (let i = floatingNotices.length - 1; i >= 0; i--) {
+      const n = floatingNotices[i];
+      n.life -= dt;
+      n.z += 0.14 * dt;
+      if (n.life <= 0) floatingNotices.splice(i, 1);
+    }
+  }
+
+  // ---------------- 主画布绘制 ----------------
+  function drawScene() {
+    const w = view.width;
+    const h = view.height;
+    const gY = view.groundPxY;
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. 室内科学网格（每 20 cm 一格）
+    const stepPx = 0.20 * view.ppm;
+    ctx.strokeStyle = COLORS.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = view.originPxX % stepPx; x < w; x += stepPx) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, gY);
+    }
+    for (let y = gY; y > 0; y -= stepPx) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+
+    // 2. 地面与厘米刻度尺
+    ctx.fillStyle = view.groundGrad || '#131d31';
+    ctx.fillRect(0, gY, w, h - gY);
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, gY);
+    ctx.lineTo(w, gY);
+    ctx.stroke();
+
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'center';
+    for (let cm = -200; cm <= 200; cm += 20) {
+      const px = view.originPxX + (cm / 100) * view.ppm;
+      if (px < 20 || px > w - 20) continue;
+      ctx.strokeStyle = cm === 0 ? 'rgba(56, 189, 248, 0.65)' : 'rgba(148, 163, 184, 0.24)';
+      ctx.lineWidth = cm === 0 ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(px, gY);
+      ctx.lineTo(px, gY + (cm % 40 === 0 ? 8 : 5));
+      ctx.stroke();
+      if (cm % 40 === 0) {
+        ctx.fillStyle = cm === 0 ? COLORS.target : '#64748b';
+        ctx.fillText(cm + 'cm', px, gY + 18);
+      }
+    }
+
+    // 3. 旧原点（0cm）参考虚线（当重锁到新定点后，保留旧原点做对比）
+    const orig = worldToScreen(ORIGIN_X, ORIGIN_Z);
+    if (drone.relockedCount > 0) {
+      ctx.save();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(orig.x, orig.y - 26);
+      ctx.lineTo(orig.x, gY);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('旧原点 0cm', orig.x, orig.y - 30);
+      ctx.restore();
+    }
+
+    // 4. 当前光流基准锚点：10~20 cm 漂移容差圈 + ±75 cm 光流跟踪极限虚线
+    if (!drone.attiMode) {
+      const anch = worldToScreen(drone.anchorX, drone.targetZ);
+      const r10 = 0.10 * view.ppm;
+      const r20 = 0.20 * view.ppm;
+
+      // ±75cm 光流跟踪极限边界线
+      const limL = worldToScreen(drone.anchorX - VISION_DRIFT_LIMIT, 0).x;
+      const limR = worldToScreen(drone.anchorX + VISION_DRIFT_LIMIT, 0).x;
+      ctx.save();
+      ctx.setLineDash([5, 6]);
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.28)';
+      ctx.lineWidth = 1.2;
+      if (limL > 10) {
+        ctx.beginPath();
+        ctx.moveTo(limL, 48);
+        ctx.lineTo(limL, gY);
+        ctx.stroke();
+      }
+      if (limR < w - 10) {
+        ctx.beginPath();
+        ctx.moveTo(limR, 48);
+        ctx.lineTo(limR, gY);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.65)';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      if (limL > 55) ctx.fillText('-75cm 失锁线', limL, 42);
+      if (limR < w - 55) ctx.fillText('+75cm 失锁线', limR, 42);
+
+      // 10~20 cm 环形容差带
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(anch.x, anch.y, r20, 0, Math.PI * 2);
+      ctx.arc(anch.x, anch.y, r10, 0, Math.PI * 2, true);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(anch.x, anch.y, r20, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(anch.x, anch.y, r10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // 锚点十字
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(anch.x - 6, anch.y);
+      ctx.lineTo(anch.x + 6, anch.y);
+      ctx.moveTo(anch.x, anch.y - 6);
+      ctx.lineTo(anch.x, anch.y + 6);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.8)';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      const ringTitle = drone.relockedCount > 0 ? '新定点 10~20cm 容差圈' : '10~20cm 漂移容差圈';
+      ctx.fillText(ringTitle, anch.x, anch.y - r20 - 8);
+
+      // 受撞漂移后的当前目标点蓝色准星
+      if (drone.hasDrifted) {
+        const tgt = worldToScreen(drone.targetX, drone.targetZ);
+        ctx.strokeStyle = COLORS.target;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(tgt.x, tgt.y, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(tgt.x - 10, tgt.y);
+        ctx.lineTo(tgt.x + 10, tgt.y);
+        ctx.moveTo(tgt.x, tgt.y - 10);
+        ctx.lineTo(tgt.x, tgt.y + 10);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.target;
+        ctx.font = 'bold 11px monospace';
+        const cmStr = (drone.targetX * 100 >= 0 ? '+' : '') + (drone.targetX * 100).toFixed(1) + 'cm';
+        ctx.fillText('目标 ' + cmStr, tgt.x, tgt.y + 20);
+      }
+    }
+
+    // 5. 机身轨迹（亮白色 = 光流定点，亮橙色 = ATTI 失锁滑行）
+    if (trail.length > 2) {
+      for (let i = 1; i < trail.length; i++) {
+        const p0 = worldToScreen(trail[i - 1].x, trail[i - 1].z);
+        const p1 = worldToScreen(trail[i].x, trail[i].z);
+        const alpha = (i / trail.length) * 0.72;
+        ctx.strokeStyle = trail[i].atti
+          ? ('rgba(249, 115, 22, ' + alpha.toFixed(3) + ')')
+          : ('rgba(248, 250, 252, ' + (alpha * 0.85).toFixed(3) + ')');
+        ctx.lineWidth = trail[i].atti ? 2.6 : 2.0;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+    }
+
+    // 6. 绘制无人机（含下视光流光锥与四电机推力箭头）
+    drawDrone();
+
+    // 7. 绘制撞击球
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      const pos = worldToScreen(b.x, b.z);
+      const rPx = b.radius * view.ppm;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, rPx, 0, Math.PI * 2);
+      ctx.fillStyle = b.color;
+      ctx.fill();
+      ctx.strokeStyle = b.stroke;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      // 高光点
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.arc(pos.x - rPx * 0.28, pos.y - rPx * 0.28, rPx * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 8. 撞击力红色矢量与粒子
+    for (let i = 0; i < impactFlashes.length; i++) {
+      const f = impactFlashes[i];
+      const alpha = f.life / f.maxLife;
+      const p = worldToScreen(f.x, f.z);
+      const mag = Math.hypot(f.fx, f.fz);
+      const scale = clamp(mag * 16, 28, 90);
+      const ux = f.fx / (mag || 1);
+      const uz = f.fz / (mag || 1);
+      drawArrow(
+        p.x - ux * scale * 0.6, p.y + uz * scale * 0.6,
+        p.x + ux * scale * 0.6, p.y - uz * scale * 0.6,
+        'rgba(239, 68, 68, ' + alpha.toFixed(2) + ')', 3.5
+      );
+    }
+
+    for (let i = 0; i < particles.length; i++) {
+      const pt = particles[i];
+      const pp = worldToScreen(pt.x, pt.z);
+      ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pp.x, pp.y, pt.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1.0;
+
+    // 9. 漂浮事件标注
+    for (let i = 0; i < floatingNotices.length; i++) {
+      const n = floatingNotices[i];
+      const np = worldToScreen(n.x, n.z);
+      ctx.save();
+      ctx.globalAlpha = clamp(n.life / n.maxLife, 0, 1);
+      ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = n.color;
+      ctx.fillText(n.text, clamp(np.x, 95, w - 95), Math.max(36, np.y));
+      ctx.restore();
+    }
+
+    // 10. 弹弓瞄准虚线
+    if (dragState.active) {
+      const dx = dragState.startX - dragState.currX;
+      const dy = dragState.startY - dragState.currY;
+      const preset = BALL_PRESETS[selectedBallKey];
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(dragState.currX, dragState.currY);
+      ctx.lineTo(dragState.startX, dragState.startY);
+      ctx.stroke();
+
+      const vx = clamp((dx / view.ppm) * 14.5, -16, 16);
+      const vz = clamp((-dy / view.ppm) * 14.5, -14, 16);
+      const sw = screenToWorld(dragState.startX, dragState.startY);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let t = 0; t <= 0.45; t += 0.03) {
+        const px = sw.x + vx * t;
+        const pz = sw.z + vz * t - 0.5 * GRAVITY * t * t;
+        const sp = worldToScreen(px, pz);
+        if (t === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      }
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = preset.color;
+      ctx.beginPath();
+      ctx.arc(dragState.startX, dragState.startY, preset.radius * view.ppm, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('松手发射 ' + preset.name, dragState.startX, dragState.startY - preset.radius * view.ppm - 10);
+      ctx.restore();
+    }
+
+    // 11. 右手坐标系指示标（居中与左右底部信息拉齐同一水平线）
+    drawCoordinateGizmo(w, h, gY);
+
+    // 12. 原生绘制右下角 OrbitSeed 极简轨道图标 + 半透明水印
+    drawWatermark(w, h);
+  }
+
+  function drawDrone() {
+    const pos = worldToScreen(drone.x, drone.z);
+    const armPx = ARM_HALF * view.ppm;
+    const bodyW = 0.14 * view.ppm;
+    const bodyH = 0.055 * view.ppm;
+
+    // 1. 腹部下视光流光锥（室内无 GPS 核心视觉编码）
+    if (drone.motorsActive && drone.state !== 'GROUNDED_SPINNING') {
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(drone.theta);
+      const coneLen = Math.min(view.groundPxY - pos.y + 40, 145);
+      const coneHalfW = coneLen * 0.32;
+
+      if (drone.visionBlind) {
+        // 倾角 > 65° 或倒扣：红色虚线盲区光锥
+        ctx.setLineDash([4, 4]);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.10)';
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+        ctx.lineWidth = 1.2;
+      } else if (drone.attiMode) {
+        // ATTI 姿态滑行：橙色搜索光锥
+        ctx.setLineDash([5, 5]);
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.09)';
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.45)';
+        ctx.lineWidth = 1.1;
+      } else {
+        // 正常光流锁定：天蓝色光锥
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.11)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = 1;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(0, bodyH * 0.5);
+      ctx.lineTo(-coneHalfW, bodyH * 0.5 + coneLen);
+      ctx.lineTo(coneHalfW, bodyH * 0.5 + coneLen);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. ATTI 重锁进度环 / 倒扣触地 10.0 秒自救倒计时环
+    if (drone.state === 'GROUNDED_SPINNING') {
+      const progress = clamp(drone.groundTimer / GROUND_STUCK_TIMEOUT, 0, 1);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.3)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - 36, 18, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - 36, 18, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fecaca';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(Math.max(0, GROUND_STUCK_TIMEOUT - drone.groundTimer).toFixed(1) + 's', pos.x, pos.y - 32);
+      ctx.fillText('倒扣触地自救中', pos.x, pos.y - 60);
+      ctx.restore();
+    } else if (drone.attiMode && drone.motorsActive) {
+      ctx.save();
+      ctx.fillStyle = COLORS.atti;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      if (drone.attiCalmTimer > 0.05) {
+        const pct = Math.round((drone.attiCalmTimer / ATTI_RELOCK_TIME) * 100);
+        ctx.fillText('ATTI 刹停重锁中 ' + pct + '%', pos.x, pos.y - 34);
+      } else {
+        ctx.fillText('ATTI 姿态模式 · 滑行刹停', pos.x, pos.y - 34);
+      }
+      ctx.restore();
+    }
+
+    // 3. 重力矢量（红色向下）
+    drawArrow(pos.x, pos.y + 8, pos.x, pos.y + 40, 'rgba(239, 68, 68, 0.6)', 2);
+
+    // 4. 机身与旋转桨叶
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+    ctx.rotate(drone.theta);
+
+    // 左右绿色电机推力箭头
+    if (drone.motorsActive) {
+      const leftLen = clamp(drone.thrustLeft * 7.0, 14, 90);
+      const rightLen = clamp(drone.thrustRight * 7.0, 14, 90);
+      drawArrow(-armPx, -12, -armPx, -12 - leftLen, COLORS.thrust, 3);
+      drawArrow(armPx, -12, armPx, -12 - rightLen, COLORS.thrust, 3);
+    }
+
+    // 机臂
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-armPx, -2);
+    ctx.lineTo(armPx, -2);
+    ctx.stroke();
+
+    // 左右电机与桨叶
+    const motorXs = [-armPx, armPx];
+    for (let i = 0; i < 2; i++) {
+      const mx = motorXs[i];
+      ctx.fillStyle = '#334155';
+      drawRoundRect(ctx, mx - 7, -11, 14, 9, 2);
+      ctx.fill();
+      ctx.fillStyle = '#64748b';
+      drawRoundRect(ctx, mx - 6, -9, 12, 10, 2);
+      ctx.fill();
+
+      // 臂端航灯（左红右绿）
+      ctx.fillStyle = i === 0 ? '#ef4444' : '#22c55e';
+      ctx.beginPath();
+      ctx.arc(mx, 3, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      const bladeHalf = 0.088 * view.ppm;
+      if (drone.propSpeed > 0.05) {
+        const flicker = Math.sin(drone.propPhase + i * 1.9);
+        ctx.fillStyle = 'rgba(226, 232, 240, ' + (0.28 * drone.propSpeed).toFixed(2) + ')';
+        ctx.beginPath();
+        ctx.ellipse(mx, -11, bladeHalf, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(248, 250, 252, ' + (0.78 * drone.propSpeed).toFixed(2) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(mx - bladeHalf * Math.abs(flicker), -11);
+        ctx.lineTo(mx + bladeHalf * Math.abs(flicker), -11);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(mx - bladeHalf * 0.75, -11);
+        ctx.lineTo(mx + bladeHalf * 0.75, -11);
+        ctx.stroke();
+      }
+    }
+
+    // Mavic 4 Pro 流线型机身
+    ctx.fillStyle = '#334155';
+    drawRoundRect(ctx, -bodyW * 0.5, -bodyH * 0.6, bodyW, bodyH * 1.15, 7);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 标志性球形三摄云台舱
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(0, bodyH * 0.42, 8.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const lenses = [[-3, 2], [3, 2], [0, -2.5]];
+    for (let k = 0; k < lenses.length; k++) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(lenses[k][0], bodyH * 0.42 + lenses[k][1], 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 顶部状态灯条
+    ctx.fillStyle = drone.state === 'CRASHED' ? '#ef4444'
+      : (drone.attiMode ? COLORS.atti : (drone.state === 'TUMBLING' || drone.state === 'GROUNDED_SPINNING' ? COLORS.overshoot : COLORS.thrust));
+    drawRoundRect(ctx, -8, -bodyH * 0.52, 16, 2.5, 1);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawArrow(x1, y1, x2, y2, color, width) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 2) return;
+    const ang = Math.atan2(dy, dx);
+    const head = Math.min(9, len * 0.35);
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(ang - 0.48), y2 - head * Math.sin(ang - 0.48));
+    ctx.lineTo(x2 - head * Math.cos(ang + 0.48), y2 - head * Math.sin(ang + 0.48));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCoordinateGizmo(w, h, gY) {
+    let cx = w * 0.5;
+    let cy = h - 16;
+    if (w < 660) {
+      cx = 34;
+      cy = gY - 20;
+    } else if (w < 960) {
+      cx = clamp(w * 0.5, 415, w - 245);
+    }
+
+    ctx.save();
+    const ox = cx - 8;
+    const oy = cy;
+    drawArrow(ox, oy, ox, oy - 19, '#38bdf8', 1.6);
+    drawArrow(ox, oy, ox + 21, oy, '#f59e0b', 1.6);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(ox, oy, 4.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(ox - 2.6, oy - 2.6);
+    ctx.lineTo(ox + 2.6, oy + 2.6);
+    ctx.moveTo(ox + 2.6, oy - 2.6);
+    ctx.lineTo(ox - 2.6, oy + 2.6);
+    ctx.stroke();
+
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('+Z', ox, oy - 22);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillText('+X', ox + 25, oy);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Y⊗', ox - 8, oy);
+    ctx.restore();
+  }
+
+  function drawWatermark(w, h) {
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    const textW = ctx.measureText(WATERMARK_TEXT).width;
+    const textX = w - 14;
+    const textY = h - 24;
+    ctx.fillText(WATERMARK_TEXT, textX, textY);
+
+    // 极简 OrbitSeed 倾斜轨道图标
+    const iconX = textX - textW - 14;
+    const iconY = textY;
+    ctx.translate(iconX, iconY);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.rotate(-0.48);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------------- 节流更新四角 HUD（纯文本/属性，零 innerHTML） ----------------
+  function updateHUD() {
+    const stateMap = {
+      HOVERING:          { text: '光流定点悬停', color: '#22c55e' },
+      RECOVERING:        { text: 'PID 阻尼回中', color: '#38bdf8' },
+      TUMBLING:          { text: '大倾角狂转救机', color: '#ef4444' },
+      ATTI:              { text: 'ATTI 姿态滑行', color: '#f97316' },
+      GROUNDED_SPINNING: { text: '倒扣触地自救中', color: '#ef4444' },
+      CRASHED:           { text: '超时停桨坠毁', color: '#94a3b8' }
+    };
+    const st = stateMap[drone.state];
+    stateDot.style.background = st.color;
+    stateText.textContent = st.text;
+
+    if (!drone.motorsActive) {
+      valVision.textContent = '已关闭';
+      valVision.style.color = '#94a3b8';
+    } else if (drone.visionBlind) {
+      valVision.textContent = '盲区(倾角>65°)';
+      valVision.style.color = COLORS.impact;
+    } else if (drone.attiMode) {
+      valVision.textContent = drone.attiReason === 'DRIFT' ? '远距失锁·重寻中' : '翻转失锁·重寻中';
+      valVision.style.color = COLORS.atti;
+    } else {
+      valVision.textContent = drone.relockedCount > 0 ? '已重锁新定点' : '正常锁定';
+      valVision.style.color = COLORS.target;
+    }
+
+    const deg = (drone.theta * 180 / Math.PI).toFixed(1);
+    valTilt.textContent = (drone.theta >= 0 ? '+' : '') + deg + '°';
+
+    const xCm = (drone.x * 100).toFixed(1);
+    valPosX.textContent = (drone.x >= 0 ? '+' : '') + xCm + ' cm';
+
+    if (drone.attiMode) {
+      valTargetX.textContent = '无定点 (ATTI)';
+      valTargetX.style.color = COLORS.atti;
+    } else {
+      const txCm = (drone.targetX * 100).toFixed(1);
+      valTargetX.textContent = (drone.targetX >= 0 ? '+' : '') + txCm + ' cm';
+      valTargetX.style.color = COLORS.target;
+    }
+
+    if (drone.state === 'GROUNDED_SPINNING') {
+      rowGroundTimer.style.display = 'flex';
+      valGroundTimer.textContent = Math.max(0, GROUND_STUCK_TIMEOUT - drone.groundTimer).toFixed(2) + ' s';
+    } else {
+      rowGroundTimer.style.display = 'none';
+    }
+
+    // 更新 4 电机俯视桨盘饼图（严格对齐真实 DJI 编号：M1右前、M2左前、M3左后、M4右后）
+    const maxSingle = MAX_TOTAL_THRUST * 0.55;
+    const pL = clamp((drone.thrustLeft / maxSingle) * 100, 0, 100);
+    const pR = clamp((drone.thrustRight / maxSingle) * 100, 0, 100);
+    const jitter = drone.motorsActive ? (Math.sin(simTime * 32) * 2.2) : 0;
+    const vals = [
+      drone.motorsActive ? clamp(pR + jitter, 0, 100) : 0, // M1 右前
+      drone.motorsActive ? clamp(pL + jitter, 0, 100) : 0, // M2 左前
+      drone.motorsActive ? clamp(pL - jitter, 0, 100) : 0, // M3 左后
+      drone.motorsActive ? clamp(pR - jitter, 0, 100) : 0  // M4 右后
+    ];
+    for (let i = 0; i < 4; i++) {
+      const pct = vals[i];
+      const arc = (pct / 100) * PIE_CIRC;
+      mPies[i].setAttribute('stroke-dasharray', arc.toFixed(1) + ' ' + PIE_CIRC.toFixed(2));
+      let color = '#475569';
+      if (drone.motorsActive) {
+        color = pct >= 78 ? '#f59e0b' : (pct >= 62 ? '#84cc16' : COLORS.thrust);
+      }
+      mPies[i].setAttribute('stroke', color);
+      mPcts[i].textContent = Math.round(pct) + '%';
+    }
+  }
+
+  // ---------------- 窗口自适应（原点精确居中 + DPR 上限 1.5 + 零尺寸回退防御） ----------------
+  function resizeCanvas() {
+    const rect = stageWrap.getBoundingClientRect();
+    const w = Math.max(320, Math.floor(rect.width || window.innerWidth));
+    const h = Math.max(260, Math.floor(rect.height || (window.innerHeight - 114)));
+
+    view.width = w;
+    view.height = h;
+    view.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+    canvas.width = Math.round(w * view.dpr);
+    canvas.height = Math.round(h * view.dpr);
+    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+
+    // 计算像素比例，使原点 (0, ORIGIN_Z) 严格位于画布正中心
+    // 收紧地面以下留白为紧凑的 72px，并使原点居中于飞行区
+    view.groundPxY = h - 72;
+    const targetOriginY = Math.round(view.groundPxY * 0.52);
+    const ppmByHeight = (view.groundPxY - targetOriginY) / ORIGIN_Z;
+    const ppmByWidth = w / 3.1;
+    view.ppm = clamp(Math.min(ppmByHeight, ppmByWidth), 115, 340);
+    view.originPxX = w * 0.5;
+
+    const grad = ctx.createLinearGradient(0, view.groundPxY, 0, h);
+    grad.addColorStop(0, '#1e293b');
+    grad.addColorStop(1, '#090f1d');
+    view.groundGrad = grad;
+  }
+
+  // ---------------- Pointer Events 统一触控与鼠标交互 ----------------
+  canvas.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const rect = canvas.getBoundingClientRect();
+    dragState.active = true;
+    dragState.pointerId = e.pointerId;
+    dragState.startX = e.clientX - rect.left;
+    dragState.startY = e.clientY - rect.top;
+    dragState.currX = dragState.startX;
+    dragState.currY = dragState.startY;
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+  });
+
+  canvas.addEventListener('pointermove', function (e) {
+    if (!dragState.active || e.pointerId !== dragState.pointerId) return;
+    const rect = canvas.getBoundingClientRect();
+    dragState.currX = e.clientX - rect.left;
+    dragState.currY = e.clientY - rect.top;
+  });
+
+  function finishDrag(e) {
+    if (!dragState.active || e.pointerId !== dragState.pointerId) return;
+    const dx = dragState.startX - dragState.currX;
+    const dy = dragState.startY - dragState.currY;
+    if (Math.hypot(dx, dy) > 14) {
+      if (drone.state === 'CRASHED') resetSimulation();
+      const sw = screenToWorld(dragState.startX, dragState.startY);
+      const vx = clamp((dx / view.ppm) * 14.5, -16, 16);
+      const vz = clamp((-dy / view.ppm) * 14.5, -14, 16);
+      launchBall(sw.x, Math.max(0.1, sw.z), vx, vz, selectedBallKey);
+    }
+    dragState.active = false;
+    dragState.pointerId = null;
+  }
+
+  canvas.addEventListener('pointerup', finishDrag);
+  canvas.addEventListener('pointercancel', finishDrag);
+
+  // ---------------- 按钮与模式事件绑定 ----------------
+  function setActiveMode(id) {
+    const ids = ['modeFree', 'modeOvershoot', 'modeAtti', 'modeDrift', 'modeCrash'];
+    for (let i = 0; i < ids.length; i++) {
+      document.getElementById(ids[i]).classList.toggle('active', ids[i] === id);
+    }
+  }
+
+  function selectBall(key) {
+    selectedBallKey = key;
+    const btns = document.querySelectorAll('.ball-btn');
+    for (let i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('selected', btns[i].getAttribute('data-ball') === key);
+    }
+  }
+
+  document.getElementById('modeFree').addEventListener('click', function () {
+    setActiveMode('modeFree');
+    resetSimulation();
+  });
+
+  document.getElementById('modeOvershoot').addEventListener('click', function () {
+    setActiveMode('modeOvershoot');
+    resetSimulation();
+    selectBall('tennis');
+    setTimeout(function () {
+      launchBall(-1.32, ORIGIN_Z + 0.05, 8.4, 0.75, 'tennis');
+    }, 200);
+  });
+
+  document.getElementById('modeAtti').addEventListener('click', function () {
+    setActiveMode('modeAtti');
+    resetSimulation();
+    selectBall('basket');
+    setTimeout(function () {
+      quickFire('flip');
+    }, 200);
+  });
+
+  document.getElementById('modeDrift').addEventListener('click', function () {
+    setActiveMode('modeDrift');
+    resetSimulation();
+    selectBall('basket');
+    setTimeout(function () {
+      quickFire('drift');
+    }, 200);
+  });
+
+  document.getElementById('modeCrash').addEventListener('click', function () {
+    setActiveMode('modeCrash');
+    resetSimulation();
+    selectBall('iron');
+    setTimeout(function () {
+      quickFire('heavy');
+    }, 200);
+  });
+
+  const btnSpeedNormal = document.getElementById('speedNormal');
+  const btnSpeedSlow = document.getElementById('speedSlow');
+  btnSpeedNormal.addEventListener('click', function () {
+    timeScale = 1.0;
+    btnSpeedNormal.classList.add('active');
+    btnSpeedSlow.classList.remove('active-warn');
+  });
+  btnSpeedSlow.addEventListener('click', function () {
+    timeScale = 0.25;
+    btnSpeedSlow.classList.add('active-warn');
+    btnSpeedNormal.classList.remove('active');
+  });
+
+  const btnPause = document.getElementById('btnPause');
+  btnPause.addEventListener('click', function () {
+    isPaused = !isPaused;
+    btnPause.textContent = isPaused ? '▶ 继续演示' : '⏸ 暂停讲解';
+    btnPause.classList.toggle('active-warn', isPaused);
+  });
+
+  document.getElementById('btnReset').addEventListener('click', resetSimulation);
+  document.getElementById('btnCrashReset').addEventListener('click', resetSimulation);
+
+  const ballBtns = document.querySelectorAll('.ball-btn');
+  for (let i = 0; i < ballBtns.length; i++) {
+    ballBtns[i].addEventListener('click', function () {
+      selectBall(this.getAttribute('data-ball'));
+    });
+  }
+
+  document.getElementById('fireLeft').addEventListener('click', function () { quickFire('left'); });
+  document.getElementById('fireDrift').addEventListener('click', function () { quickFire('drift'); });
+  document.getElementById('fireFlip').addEventListener('click', function () { quickFire('flip'); });
+  document.getElementById('fireHeavy').addEventListener('click', function () { quickFire('heavy'); });
+
+  const helpModal = document.getElementById('helpModal');
+  document.getElementById('btnHelp').addEventListener('click', function () {
+    helpModal.classList.add('open');
+  });
+  document.getElementById('btnCloseModal').addEventListener('click', function () {
+    helpModal.classList.remove('open');
+  });
+  helpModal.addEventListener('click', function (e) {
+    if (e.target === helpModal) helpModal.classList.remove('open');
+  });
+
+  // ---------------- 主动画循环（dt 上限钳制 + 子步进防穿模） ----------------
+  let lastTs = performance.now();
+  let appStarted = false;
+
+  function loop(now) {
+    try {
+      const rawDt = Math.min(Math.max((now - lastTs) / 1000, 0), 0.05);
+      lastTs = now;
+
+      if (!isPaused && drone) {
+        const scaledDt = rawDt * timeScale;
+        const subSteps = 4;
+        const subDt = scaledDt / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+          stepPhysics(subDt);
+        }
+        hudAccum += rawDt;
+        if (hudAccum >= 0.09) {
+          hudAccum = 0;
+          updateHUD();
+        }
+      }
+
+      if (drone) {
+        drawScene();
+      }
+    } catch (err) {
+      console.error('Simulation frame error:', err);
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function startApp() {
+    if (appStarted) return;
+    appStarted = true;
+    resizeCanvas();
+    resetSimulation();
+    lastTs = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(function () {
+      resizeCanvas();
+      if (drone) drawScene();
+    });
+    ro.observe(stageWrap);
+  }
+
+  // 兼容本地双击打开与各类 iframe 预览环境（避免错过 load 事件导致白屏）
+  window.addEventListener('load', startApp);
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    startApp();
+  }
+})();
+</script>
+</body>
+</html>
